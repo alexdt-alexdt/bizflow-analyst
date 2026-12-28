@@ -6,6 +6,7 @@ import base64
 import json
 import os
 import re
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,6 +43,7 @@ class LLMConfig:
     reasoning_effort: str | None = None
     fast_model: str | None = None
     concurrency: int = 4
+    stream: bool = True
 
     @classmethod
     def from_env(cls) -> "LLMConfig":
@@ -65,7 +67,26 @@ class LLMConfig:
             reasoning_effort=os.environ.get("BIZFLOW_REASONING_EFFORT") or None,
             fast_model=os.environ.get("BIZFLOW_FAST_MODEL") or None,
             concurrency=max(1, int(os.environ.get("BIZFLOW_CONCURRENCY") or 4)),
+            stream=os.environ.get("BIZFLOW_STREAM", "1") not in ("0", "false", "no"),
         )
+
+    def effort(self, model: str, light: bool = False) -> str | None:
+        """按步骤选择思考强度：主要分析用配置值或 medium，轻量步骤用 low。"""
+        base = (self.reasoning_effort or "").strip().lower()
+        if base in ("off", "none", "0"):
+            return None
+        if not base:
+            if not _reasons(self.base_url, model):
+                return None
+            base = "medium"
+        if light and base in ("medium", "high", "xhigh", "max"):
+            return "low"
+        return base
+
+
+def _reasons(base_url: str, model: str) -> bool:
+    m = model.lower()
+    return "generativelanguage.googleapis.com" in base_url or bool(re.search(r"gemini|gpt-5|(^|/)o[134](-|$)", m))
 
 
 def image_part(png: bytes) -> dict:
@@ -95,57 +116,130 @@ class LLMClient:
         self.config = config
         self.http = httpx.Client(timeout=config.timeout, transport=transport)
         self.json_mode = True
+        self.stream = config.stream
+        self.no_effort: set[str] = set()
         self.log: Callable[[str], None] | None = None
+        self.progress: Callable[[str | None], None] | None = None
+        self._ticking = threading.Lock()
 
     def _note(self, msg: str) -> None:
         if self.log:
             self.log(msg)
 
+    def _post(self, url: str, body: dict, headers: dict, state: dict) -> tuple[int, str, dict | None]:
+        if not body.get("stream"):
+            resp = self.http.post(url, json=body, headers=headers)
+            return resp.status_code, resp.text, resp.json() if resp.status_code < 400 else None
+        with self.http.stream("POST", url, json=body, headers=headers) as resp:
+            if resp.status_code >= 400:
+                return resp.status_code, resp.read().decode("utf-8", "replace"), None
+            if "event-stream" not in resp.headers.get("content-type", ""):
+                raw = resp.read().decode("utf-8", "replace")
+                return resp.status_code, raw, json.loads(raw)
+            parts, finish, seen = [], None, False
+            for line in resp.iter_lines():
+                if not line.startswith("data:"):
+                    continue
+                chunk = line[5:].strip()
+                if not chunk or chunk == "[DONE]":
+                    continue
+                try:
+                    data = json.loads(chunk)
+                except json.JSONDecodeError:
+                    continue
+                if data.get("error"):
+                    raise LLMError(f"大模型接口返回错误：{str(data['error'])[:500]}")
+                for choice in data.get("choices") or []:
+                    seen = True
+                    delta = choice.get("delta") or choice.get("message") or {}
+                    text = delta.get("content") or ""
+                    if isinstance(text, list):
+                        text = "".join(p.get("text", "") for p in text if isinstance(p, dict))
+                    parts.append(text)
+                    state["chars"] += len(text)
+                    finish = choice.get("finish_reason") or finish
+            if not seen:
+                return resp.status_code, "", {}
+            return resp.status_code, "", {"choices": [{"message": {"content": "".join(parts)},
+                                                       "finish_reason": finish}]}
+
     def chat(self, messages: list[dict], *, json_output: bool = False, vision: bool = False,
              fast: bool = False) -> str:
-        model = self.config.vision_model if vision else self.config.model
-        if fast and self.config.fast_model:
-            model = self.config.fast_model
+        cfg = self.config
+        model = cfg.vision_model if vision else cfg.model
+        if cfg.fast_model and (fast or (vision and cfg.vision_model == cfg.model)):
+            model = cfg.fast_model
         body: dict = {
             "model": model,
             "messages": messages,
             "temperature": 0.2,
         }
-        if self.config.reasoning_effort:
-            body["reasoning_effort"] = self.config.reasoning_effort
-        if self.config.max_tokens:
-            body["max_tokens"] = self.config.max_tokens
+        effort = cfg.effort(model, light=fast or vision)
+        if effort and model not in self.no_effort:
+            body["reasoning_effort"] = effort
+        if cfg.max_tokens:
+            body["max_tokens"] = cfg.max_tokens
         if json_output and self.json_mode:
             body["response_format"] = {"type": "json_object"}
-        url = f"{self.config.base_url}/chat/completions"
-        headers = {"Authorization": f"Bearer {self.config.api_key}"}
+        if self.stream:
+            body["stream"] = True
+        url = f"{cfg.base_url}/chat/completions"
+        headers = {"Authorization": f"Bearer {cfg.api_key}"}
+        state = {"chars": 0}
+        stop = threading.Event()
+        ticker = None
+        if self.progress and not vision and self._ticking.acquire(blocking=False):
+            started = time.monotonic()
+
+            def tick():
+                while not stop.wait(1):
+                    secs = time.monotonic() - started
+                    got = f"，已接收 {state['chars']} 字" if state["chars"] else "，模型思考中"
+                    self.progress(f"  已等待 {secs:.0f} 秒{got}")
+            ticker = threading.Thread(target=tick, daemon=True)
+            ticker.start()
+        try:
+            return self._call(url, body, headers, state)
+        finally:
+            stop.set()
+            if ticker:
+                ticker.join()
+                self.progress(None)
+                self._ticking.release()
+
+    def _call(self, url: str, body: dict, headers: dict, state: dict) -> str:
         last = ""
-        for attempt in range(4):
+        for attempt in range(5):
+            state["chars"] = 0
             try:
-                resp = self.http.post(url, json=body, headers=headers)
+                code, text, data = self._post(url, body, headers, state)
             except httpx.HTTPError as exc:
                 last = str(exc)
                 self._note(f"请求失败（{exc}），第 {attempt + 1} 次重试")
                 time.sleep(2 ** attempt)
                 continue
-            if resp.status_code == 400 and "reasoning_effort" in body and "reasoning" in resp.text:
+            if code == 400 and "reasoning_effort" in body and "reasoning" in text:
+                self.no_effort.add(body["model"])
                 body.pop("reasoning_effort")
                 continue
-            if resp.status_code == 400 and "response_format" in body and "response_format" in resp.text:
+            if code == 400 and "response_format" in body and "response_format" in text:
                 self.json_mode = False
                 body.pop("response_format")
                 continue
-            if resp.status_code == 400 and "temperature" in body and "temperature" in resp.text:
+            if code == 400 and "stream" in body and "stream" in text:
+                self.stream = False
+                body.pop("stream")
+                continue
+            if code == 400 and "temperature" in body and "temperature" in text:
                 body.pop("temperature")
                 continue
-            if resp.status_code in (408, 429) or resp.status_code >= 500:
-                last = f"HTTP {resp.status_code}: {resp.text[:300]}"
-                self._note(f"接口返回 HTTP {resp.status_code}，第 {attempt + 1} 次重试")
+            if code in (408, 429) or code >= 500:
+                last = f"HTTP {code}: {text[:300]}"
+                self._note(f"接口返回 HTTP {code}，第 {attempt + 1} 次重试")
                 time.sleep(2 ** attempt)
                 continue
-            if resp.status_code >= 400:
-                raise LLMError(f"大模型接口返回 HTTP {resp.status_code}：{resp.text[:500]}")
-            data = resp.json()
+            if code >= 400:
+                raise LLMError(f"大模型接口返回 HTTP {code}：{text[:500]}")
             try:
                 choice = data["choices"][0]
                 content = choice["message"]["content"]

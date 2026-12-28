@@ -14,10 +14,10 @@ from . import prompts
 from .analyze import Log, now
 from .ingest import load_corpus
 from .llm import LLMClient, LLMError
-from .model import (MAX_QUESTIONS, SUGGESTION_KINDS, UNDERSTANDING_FIELDS, UNDERSTANDING_LISTS, normalize,
+from .model import (MAX_QUESTIONS, RELATION_TYPES, SUGGESTION_KINDS, UNDERSTANDING_FIELDS, UNDERSTANDING_LISTS, normalize,
                     parent_map)
 from .output import ACCEPTANCE, FILES, SUBS, list_versions, load_definition, write_outputs
-from .pipeline import Pipeline, _ask, _json, compact, outline
+from .pipeline import Pipeline, _ask, compact, outline
 from .templates import FOLDER
 from .validate import acceptance, replay, validate
 
@@ -93,8 +93,26 @@ def describe_suggestions(items: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def _respond_hint(items: list[dict]) -> str:
+    s = next((x for x in items if x["kind"] == "improve"), items[0])
+    return f"输入“采纳 {s['id']}”或“不采纳 {s['id']}”回应；需要补充做法时，直接写在编号后面。"
+
+
 def _join(items: list[dict]) -> str:
     return "；".join(c["text"] for c in items) or "—"
+
+
+def _flow(d: dict) -> str:
+    """按阶段展示目标、交付件、合格标准、活动和关系。"""
+    text = outline(d)
+    for st in d["stages"]:
+        head = f"【{st['id']} {st['name']['text']}】{st['goal']['text']}"
+        docs = st.get("deliverables") or [x for a in d["activities"] if a["stage"] == st["id"] for x in a["deliverables"]]
+        extra = f"\n  交付件：{_join(docs)}\n  合格标准：{_join(st['exit_criteria'])}"
+        text = text.replace(head, head + extra, 1)
+    for k, label in RELATION_TYPES.items():
+        text = text.replace(f" [{k}]", f" [{label}]")
+    return text
 
 
 def describe_definition(d: dict) -> str:
@@ -103,12 +121,9 @@ def describe_definition(d: dict) -> str:
              f"起点：{p['start']['text']}　终点：{p['end']['text']}",
              f"输入：{_join(p['inputs'])}　输出：{_join(p['outputs'])}", "", "角色与职责："]
     lines += [f"  {r['name']}：{_join(r['responsibilities'])}" for r in d["roles"]]
-    lines += ["", outline(d), "", "阶段交付件与合格标准："]
-    for s in d["stages"]:
-        docs = s.get("deliverables") or [x for a in d["activities"] if a["stage"] == s["id"] for x in a["deliverables"]]
-        lines.append(f"  {s['id']} {s['name']['text']}：交付件 {_join(docs)}；合格标准 {_join(s['exit_criteria'])}")
+    lines += ["", _flow(d)]
     for sp in d.get("subprocesses") or []:
-        lines += ["", f"子流程 {sp['id']}（{sp['owner']}）：", outline(sp["definition"])]
+        lines += ["", f"子流程 {sp['id']}（{sp['owner']}）：", _flow(sp["definition"])]
     if d["questions"]:
         lines += ["", "待确认问题："] + [f"  {q['id']} {q['question']}" for q in d["questions"]]
     return "\n".join(lines)
@@ -222,6 +237,19 @@ class Session:
             self.state["templates_ready"] = True
             self.write("整理配套模板")
             self.save()
+        elif self.step == "optimize" and not self.state.get("suggested"):
+            self.state["suggested"] = True
+            try:
+                self.suggest()
+            except LLMError as exc:
+                self.say(f"暂时没能生成改进建议：{exc}。稍后可以输入“建议”重试。")
+            self.save()
+
+    def suggest(self) -> list[dict]:
+        d = self.draft["definition"]
+        d["suggestions"] = self.p.suggest(d, describe_definition(d))
+        self.draft["suggestions"] = d["suggestions"]
+        return [s for s in d["suggestions"] if s["state"] == "open"]
 
     def show(self) -> None:
         d = self.draft
@@ -241,10 +269,11 @@ class Session:
             self.say(f"流程图：{(self.out / FILES['png']).resolve()}")
             self.say(f"流程文档：{(self.out / FILES['doc']).resolve()}")
             if self.step == "optimize":
-                self.say("\n" + outline(d["definition"]))
+                self.say("\n" + describe_definition(d["definition"]))
                 open_items = [s for s in d["definition"].get("suggestions") or [] if s["state"] == "open"]
                 if open_items:
-                    self.say("\n待讨论的建议：\n" + describe_suggestions(open_items))
+                    self.say("\n值得讨论的改进点：\n" + describe_suggestions(open_items))
+                    self.say(_respond_hint(open_items))
         if self.state.get("pending"):
             self._show_pending()
         else:
@@ -364,13 +393,11 @@ class Session:
             else:
                 self.finalize()
         elif action == "suggest":
-            d = self.draft["definition"]
-            d["suggestions"] = self.p.suggest(d)
-            self.draft["suggestions"] = d["suggestions"]
-            items = [s for s in d["suggestions"] if s["state"] == "open"]
+            items = self.suggest()
+            self.state["suggested"] = True
             self.say("\n改进建议：\n" + (describe_suggestions(items) or "暂时没有新的建议。"))
             if items:
-                self.say(f"输入“采纳 {items[0]['id']}”或“不采纳 {items[0]['id']}”回应。")
+                self.say(_respond_hint(items))
         else:
             self.propose(action, intent.get("target") or "", text)
         self.save()
@@ -481,7 +508,7 @@ class Session:
         d = self.draft["definition"]
         res = _ask(self.client, prompts.ANSWER_SYSTEM,
                    f"当前分析结果：\n{describe_definition(d)}\n\n用户问题：{text}\n\n原始资料：\n\n"
-                   f"{self.p.material(d['stages'], text)}")
+                   f"{self.p.material(d['stages'], text)}", fast=True)
         self.say("\n" + str(res.get("answer") or "暂时无法回答这个问题。"))
 
     # ---------- 拟改 ----------
@@ -538,10 +565,7 @@ class Session:
             work["suggestions"] = d["suggestions"]
             req = f"采纳以下建议并写入流程定义：{s['text']}。用户补充：{text}"
             stages = self.find_stages(s["text"])
-            if len(stages) == 1:
-                new, summary = p.edit_stage(d, stages[0], req, conf)
-            else:
-                new, summary = p.edit_all(d, req, conf)
+            new, summary = p.edit(d, req, conf, stages[0] if len(stages) == 1 else None)
             new["suggestions"] = d["suggestions"]
             work["definition"] = new
             return summary
@@ -549,7 +573,7 @@ class Session:
             p.draft["dialogue"] = []
             reply = p.discuss(text, conf)
             work["understanding"], work["suggestions"] = p.draft["understanding"], p.draft["suggestions"]
-            new, summary = p.edit_all(d, f"业务理解已更新为：{_json(compact(work['understanding']))}。请据此调整定义。", conf)
+            new, summary = p.edit(d, f"业务理解已更新为：{p._view(work['understanding'])}。请据此调整定义。", conf)
             new["understanding"], new["suggestions"] = work["understanding"], work["suggestions"]
             work["definition"] = new
             return f"{reply}\n{summary}"
@@ -574,10 +598,7 @@ class Session:
         sid = target if target in {s["id"] for s in d["stages"]} else (stages[0] if len(stages) == 1 else None)
         if len(stages) > 1 or conf["question_id"] or re.search(r"合并|新增阶段|增加阶段|删除阶段|拆分阶段|角色", text):
             sid = None
-        if sid:
-            work["definition"], summary = p.edit_stage(d, sid, text, conf)
-        else:
-            work["definition"], summary = p.edit_all(d, text, conf)
+        work["definition"], summary = p.edit(d, text, conf, sid)
         return summary
 
     def _show_pending(self) -> None:
@@ -611,12 +632,42 @@ class Session:
             self.state["step"] = "optimize"
         self.write(change)
         self.save()
+        if self.step == "optimize" and not self.state.get("suggested"):
+            self.ensure()
+            self.show()
+            return
         self.say(PROMPTS[self.step])
+
+
+REUSE = {"沿用", "沿用旧结果", "继续", "1", "reuse", "keep"}
+RESTART = {"重新开始", "重来", "重新分析", "从头开始", "2", "restart"}
+
+
+def choose_existing(d: dict, say: Callable[[str], None], read: Callable[[str], str]) -> str:
+    """询问已有流程结果是沿用还是重新开始。"""
+    m = d["meta"]
+    when = f"，{m['created_at']}" if m.get("created_at") else ""
+    say(f"输出目录中已有流程结果：{d['process']['name']['text'] or '未命名流程'}（第 {m.get('version', 1)} 版{when}）")
+    say("  1. 沿用：在这份结果上继续优化")
+    say("  2. 重新开始：从理解业务本质开始重新分析")
+    while True:
+        try:
+            k = _key(read("请选择“沿用”或“重新开始”> "))
+        except (EOFError, KeyboardInterrupt):
+            return "exit"
+        if k in REUSE:
+            return "reuse"
+        if k in RESTART:
+            return "restart"
+        if k in EXIT:
+            return "exit"
+        say("请输入 1（沿用）、2（重新开始）或“退出”。")
 
 
 def open_session(client: LLMClient, src: Path, out: Path, *, say=print, log: Log = print, author: str = "用户",
                  max_images: int = 12, max_questions: int = MAX_QUESTIONS, hint: str = "",
-                 restart: bool = False) -> Session:
+                 restart: bool = False, read: Callable[[str], str] | None = None) -> Session | None:
+    read = read or input
     path = out / SESSION
     has_def = (out / FILES["definition"]).exists()
     if path.exists() and not restart:
@@ -638,23 +689,57 @@ def open_session(client: LLMClient, src: Path, out: Path, *, say=print, log: Log
                 _adopt(s.draft, latest)
                 state["version"] = latest["meta"].get("version")
                 state["pending"] = None
+                state["suggested"] = False
                 s.save()
+        old = d.get("definition")
+        if (s.step == "optimize" and old and not old.get("understanding") and not state.get("history")
+                and not state.get("reused")):
+            choice = choose_existing(old, say, read)
+            if choice == "exit":
+                return None
+            if choice == "restart":
+                state.update(step="understanding", pending=None, version=None, suggested=False)
+                d.update(understanding=None, suggestions=[], dialogue=[], definition=None, confirmations=[],
+                         sources=_sources(d))
+                s.save()
+                return s
+            state["reused"] = True
+            s.save()
+            return s
         say(f"继续之前的会话（{STEPS[s.step]}）。")
         return s
+    latest = None
+    if has_def and not restart:
+        latest = normalize(load_definition(out))
+        choice = choose_existing(latest, say, read)
+        if choice == "exit":
+            return None
+        if choice == "restart":
+            latest = None
     corpus = load_corpus(src, exclude=out)
     log(f"读取了 {len(corpus.documents)} 个文件")
     for w in corpus.warnings:
         log(w)
     p = Pipeline.start(client, corpus, log=log, max_images=max_images, max_questions=max_questions, hint=hint)
     state = {"step": "understanding", "draft": p.draft, "pending": None, "history": [], "version": None}
-    if has_def and not restart:
-        latest = normalize(load_definition(out))
+    if latest:
         _adopt(p.draft, latest)
-        state.update(step="optimize", version=latest["meta"].get("version"))
+        state.update(step="optimize", version=latest["meta"].get("version"), reused=True)
         say("已载入现有的流程结果，可以在会话中继续修改。")
     s = Session(client, out, state, say=say, log=log, author=author)
     s.save()
     return s
+
+
+def _sources(draft: dict) -> list[dict]:
+    """重新开始时，补回会话中实际读到的资料位置。"""
+    known = {x["file"]: copy.deepcopy(x) for x in draft["sources"]}
+    for seg in draft["segments"]:
+        entry = known.setdefault(seg["file"], {"file": seg["file"], "kind": "", "units": 0, "locations": []})
+        locs = entry.setdefault("locations", [])
+        if seg["location"] not in locs:
+            locs.append(seg["location"])
+    return list(known.values())
 
 
 def _adopt(draft: dict, d: dict) -> None:

@@ -37,11 +37,9 @@ export BIZFLOW_API_KEY=你的Gemini密钥
 export BIZFLOW_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
 export BIZFLOW_MODEL=gemini-4-neon
 export BIZFLOW_TIMEOUT=900
-export BIZFLOW_CONTEXT_CHARS=200000
-export BIZFLOW_REASONING_EFFORT=medium
 ```
 
-Gemini Neon 需要 Gemini API 的付费层级。它默认会进行较深的思考，单次调用可能较慢，建议把超时调大，并用 `BIZFLOW_REASONING_EFFORT` 控制思考强度。思考过程也占用输出额度，一般不要设置过小的 `BIZFLOW_MAX_TOKENS`。
+Gemini Neon 需要 Gemini API 的付费层级，建议把超时调大。工具会按步骤自动选择思考强度：理解业务本质、生成流程定义、拆分子流程和整理模板使用 `medium`，图片识别、讨论、局部修改和改进建议使用 `low`。思考过程也占用输出额度，一般不要设置过小的 `BIZFLOW_MAX_TOKENS`。
 
 | 环境变量 | 说明 |
 |---|---|
@@ -53,8 +51,9 @@ Gemini Neon 需要 Gemini API 的付费层级。它默认会进行较深的思�
 | `BIZFLOW_MAX_TOKENS` | 单次输出的最大 token 数 |
 | `BIZFLOW_TIMEOUT` | 请求超时秒数，默认 300 |
 | `BIZFLOW_CONTEXT_CHARS` | 每次调用送入的原文字符上限，默认 60000 |
-| `BIZFLOW_REASONING_EFFORT` | 模型思考强度，例如 `low`、`medium`、`high` |
-| `BIZFLOW_FAST_MODEL` | 用于判断用户意图和提取长资料证据的快速模型 |
+| `BIZFLOW_REASONING_EFFORT` | 主要分析步骤的思考强度，例如 `low`、`medium`、`high`；设为 `off` 不发送该参数 |
+| `BIZFLOW_FAST_MODEL` | 用于图片识别、讨论、局部修改、改进建议和意图判断的快速模型 |
+| `BIZFLOW_STREAM` | 设为 `0` 关闭流式接收 |
 | `BIZFLOW_CONCURRENCY` | 并行识别图片的数量，默认 4 |
 | `BIZFLOW_FONT` | 图片流程图使用的中文字体文件路径 |
 
@@ -69,7 +68,7 @@ bizflow chat ./采购资料 -o ./out/采购
 1. **理解业务本质**：AI 讲清业务的目的、对象、参与方和关键决策，并主动提出疑问、缺失、冲突和改进建议。直接回复即可和 AI 讨论，理解一致后输入 `确认`。
 2. **确认流程和阶段定义**：第一版写到阶段和主要活动，包括流程目标、起点和终点，各阶段的目标、主要活动及其关系、输出交付件、合格标准，以及角色和职责。
 3. **确认流程图和流程文档**：生成流程图和嵌入流程图的 Markdown 流程文档。
-4. **优化/更新**：多轮修改流程、阶段和活动，拆细子活动或拆出子流程。完成后输入 `定稿`。
+4. **优化/更新**：展示完整的流程定义，AI 主动给出几条值得讨论的改进点。可以多轮修改流程、阶段和活动，拆细子活动或拆出子流程。完成后输入 `定稿`。
 5. **确认配套模板**：根据定稿流程优化已有模板或新建模板，默认使用 Excel。
 6. **交付**：生成 `delivery-package.zip` 和 `acceptance-report.md`。
 
@@ -97,7 +96,7 @@ bizflow chat ./采购资料 -o ./out/采购
 
 会话进度保存在输出目录的 `session.json` 中。中途退出、按 Ctrl-C 或模型调用失败后，再次运行同样的 `bizflow chat` 命令即可继续。
 
-对 `bizflow analyze` 生成的结果，同样可以用 `bizflow chat <资料目录> -o <输出目录>` 进入会话修改。需要从头开始时加 `--restart`。
+输出目录中已有流程结果时，`bizflow chat` 会先询问是沿用这份结果还是重新开始。直接从头开始可以加 `--restart`。
 
 `session.json` 中保存了从资料中提取的原文，请像原始资料一样妥善保管。
 

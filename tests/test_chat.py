@@ -32,7 +32,6 @@ def env(tmp_path, fake_llm):
 
 def chat(src, out, replies, **kw):
     said = []
-    s = open_session(LLMClient(LLMConfig.from_env()), src, out, say=said.append, log=lambda m: None, **kw)
     it = iter(replies)
 
     def read(_):
@@ -41,7 +40,9 @@ def chat(src, out, replies, **kw):
         except StopIteration:
             raise EOFError
 
-    run_chat(s, read)
+    s = open_session(LLMClient(LLMConfig.from_env()), src, out, say=said.append, log=lambda m: None, read=read, **kw)
+    if s:
+        run_chat(s, read)
     return s, "\n".join(said)
 
 
@@ -65,7 +66,10 @@ def test_full_session(env):
     s, said = chat(src, out, ["核心是控制成本，A01 同意"])
     assert s.step == "understanding"
     assert "小额采购可以简化审批" in said and "明白，已更新理解。" in said
-    assert s.draft["understanding"]["essence"]["text"] == "以合理成本及时获得合格物资"
+    u = s.draft["understanding"]
+    assert u["essence"]["text"] == "以合理成本及时获得合格物资" and u["essence"]["status"] == "confirmed"
+    assert u["object"]["text"] == "采购需求" and u["object"]["sources"][0]["file"] == FILE
+    assert s.draft["suggestions"][0]["state"] == "accepted"
 
     s, said = chat(src, out, ["确认"])
     assert "继续之前的会话" in said and s.step == "definition"
@@ -77,6 +81,8 @@ def test_full_session(env):
 
     s, said = chat(src, out, ["确认", "把050拆细", "确认", "把030拆成子流程", "确认"])
     assert s.step == "optimize"
+    assert "角色与职责" in said and "合格标准：" in said and "值得讨论的改进点" in said
+    assert sum(x == prompts.SUGGEST_SYSTEM for x, _ in model.calls) == 1
     d = load_definition(out)
     assert d["meta"]["version"] == 3
     assert children_of(d)["050"] == ["050.1", "050.2"]
@@ -84,12 +90,12 @@ def test_full_session(env):
     assert (out / "subprocesses" / "SP1" / FILES["png"]).exists()
     assert "第二页内容" in next(u for x, u in model.calls if x == prompts.REFINE_SYSTEM)
 
-    s, said = chat(src, out, ["案例 实际单: START,010,020,030", "建议", "采纳 A02", "确认", "不采纳 A03"])
+    s, said = chat(src, out, ["案例 实际单: START,010,020,030", "建议", "采纳 A04", "确认", "不采纳 A05"])
     assert "案例“实际单”回放通过" in said
     d = load_definition(out)
     assert next(a for a in d["activities"] if a["id"] == "050")["description"]["text"] == "修改后的工作内容"
     assert children_of(d)["050"] == ["050.1", "050.2"]
-    assert "已记录不采纳 A03" in said
+    assert "已记录不采纳 A05" in said
 
     s, said = chat(src, out, ["定稿", "采购申请单增加预算字段", "确认", "确认", "退出"])
     assert s.step == "delivered"
@@ -138,10 +144,21 @@ def test_chat_adopts_existing_output(env):
     src, out, model = env
     d = finalize(sample(), sources=SOURCES, confirmations=[], meta={"version": 1, "source_dir": str(src)})
     write_outputs(d, out)
-    s, said = chat(src, out, ["把010拆细", "确认"])
-    assert "已载入现有的流程结果" in said
+    s, said = chat(src, out, ["退出"])
+    assert s is None and "已有流程结果" in said and not model.calls
+    s, said = chat(src, out, ["沿用", "把010拆细", "确认"])
+    assert "已载入现有的流程结果" in said and "S3 缺少入库通知" in said
     assert load_definition(out)["meta"]["version"] == 2
     assert main(["check", str(out)]) == 0
+
+
+def test_chat_restarts_over_existing_output(env):
+    src, out, model = env
+    d = finalize(sample(), sources=SOURCES, confirmations=[], meta={"version": 1, "source_dir": str(src)})
+    write_outputs(d, out)
+    s, said = chat(src, out, ["2"])
+    assert s.step == "understanding" and s.draft["definition"] is None
+    assert model.calls[0][0] == prompts.UNDERSTAND_SYSTEM
 
 
 def test_cli_chat(env, monkeypatch, capsys):
