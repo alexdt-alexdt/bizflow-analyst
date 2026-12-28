@@ -304,3 +304,61 @@ def validate(d: dict, known_sources: dict[str, set[str]] | None = None) -> Repor
         if not q["current"]:
             rep.add("verifiability", "warning", f"问题 {q['id']} 没有说明当前处理方式")
     return rep
+
+
+def acceptance(d: dict, rep: Report) -> list[dict]:
+    """按最终交付的六条验收标准汇总检查结果。"""
+    def issues(*keys):
+        return [i.message for i in rep.issues if i.criterion in keys]
+
+    items = []
+
+    def add(name, problems, human=""):
+        items.append({"name": name, "problems": problems, "human": human})
+
+    real = [r for r in rep.replays if r["origin"] == "source"]
+    probs = [f"案例“{r['name']}”回放失败" for r in rep.replays if not r["passed"]]
+    if not real:
+        probs.append("还没有用真实业务案例回放")
+    add("符合业务实际", probs, "业务方确认流程准确反映业务运转方式")
+
+    probs = issues("completeness")
+    for s in d["stages"]:
+        if not s.get("deliverables") and not any(a["deliverables"] for a in d["activities"] if a["stage"] == s["id"]):
+            probs.append(f"阶段 {s['name']['text']} 缺少输出交付件")
+    probs += [f"待确认问题 {q['id']}：{q['question']}" for q in d["questions"]]
+    add("要素完整", probs)
+
+    probs = issues("logic")
+    acts = {a["id"]: a for a in d["activities"]}
+    for sp in d.get("subprocesses") or []:
+        sub = validate(sp["definition"])
+        probs += [f"子流程 {sp['id']}：{i.message}" for i in sub.errors]
+        if sp["owner"] not in acts:
+            probs.append(f"子流程 {sp['id']} 没有对应的主流程活动")
+    add("逻辑通顺", probs)
+
+    probs = issues("consistency")
+    known = set(acts) | {f"{sp['id']}:{a['id']}" for sp in d.get("subprocesses") or []
+                         for a in sp["definition"]["activities"]}
+    for t in d.get("templates") or []:
+        bad = [a for a in t["activities"] if a not in known]
+        if bad:
+            probs.append(f"模板 {t['name']} 引用了不存在的活动 {'、'.join(bad)}")
+    add("内容一致", probs)
+
+    tpls = d.get("templates") or []
+    probs = [] if tpls else ["尚未整理配套模板"]
+    for t in tpls:
+        if not any(s["fields"] or s["columns"] for s in t["sections"]):
+            probs.append(f"模板 {t['name']} 没有可填写的内容")
+        if not t["activities"]:
+            probs.append(f"模板 {t['name']} 没有关联活动")
+    add("模板可用", probs, "业务方确认模板符合文档习惯并可直接使用")
+
+    m = d["meta"]
+    probs = [] if m.get("finalized") else ["流程尚未定稿"]
+    if not m.get("templates_confirmed"):
+        probs.append("模板尚未确认")
+    add("可交付开发", probs, "业务方确认资料包，电子流开发人员可据此开展开发")
+    return items

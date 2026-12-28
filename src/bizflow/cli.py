@@ -14,7 +14,7 @@ from .ingest import Segment, load_corpus
 from .llm import LLMClient, LLMConfig, LLMError
 from .model import MAX_QUESTIONS, normalize
 from .pipeline import run as run_pipeline, select_segments
-from .output import FILES, check_consistency, list_versions, load_definition, write_outputs
+from .output import ACCEPTANCE, FILES, check_consistency, list_versions, load_definition, write_outputs
 from .validate import Report, replay, validate
 
 
@@ -23,14 +23,16 @@ def _log(msg: str) -> None:
 
 
 def _client() -> LLMClient:
-    return LLMClient(LLMConfig.from_env())
+    client = LLMClient(LLMConfig.from_env())
+    client.log = _log
+    return client
 
 
 def _summary(d: dict, out: Path, rep: Report) -> None:
     print(f"\n{d['process']['name']['text']}（第 {d['meta'].get('version', 1)} 版）")
     print("阶段：" + " → ".join(s["name"]["text"] for s in d["stages"]))
     print(f"输出目录：{out.resolve()}")
-    for name in FILES.values():
+    for name in list(FILES.values()) + [ACCEPTANCE]:
         print(f"  {name}")
     print(f"检验：{len(rep.errors)} 个错误，{len(rep.warnings)} 个提醒，详见 {FILES['report']}")
     _print_questions(d)
@@ -185,7 +187,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="command", required=True)
 
-    c = sub.add_parser("chat", help="以终端会话分步分析并修正业务流")
+    c = sub.add_parser("chat", help="以终端会话讨论、确认并交付业务流资料包")
     c.add_argument("input", help="资料目录")
     c.add_argument("-o", "--output", help="输出目录，默认 bizflow-output/<资料目录名>")
     c.add_argument("--hint", help="给模型的补充说明，例如关注的业务范围")
@@ -202,7 +204,7 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--max-images", type=int, default=12, help="最多识别的图片数量")
     a.add_argument("--max-questions", type=int, default=MAX_QUESTIONS, help="待确认问题上限")
     a.add_argument("--force", action="store_true", help="输出目录已有结果时仍重新分析")
-    a.add_argument("--quick", action="store_true", help="一次调用直接生成，跳过分步分析")
+    a.add_argument("--quick", action="store_true", help="一次调用直接生成，跳过业务理解步骤")
     a.set_defaults(func=cmd_analyze)
 
     r = sub.add_parser("revise", help="根据答复修订流程，生成新版本")

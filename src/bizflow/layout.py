@@ -345,6 +345,8 @@ def build_layout(d: dict) -> Layout:
         a = acts[aid]
         y = lane_y[lane_of[aid]] + 12 + head[lane_of[aid]]
         name = a["name"]["text"] + (" *" if a["name"]["status"] == "inference" else "")
+        if a.get("subprocess"):
+            name += f"\n（子流程 {a['subprocess']}）"
         st = a["name"]["status"]
         dst = a["description"]["status"] if a["description"]["text"] else st
         stroke, width = "#000000", 1.2
@@ -363,7 +365,8 @@ def build_layout(d: dict) -> Layout:
             sh = Shape(f"n_{aid}", "round", x, y, BW, BH, name, header=aid, fill=SUB_FILL,
                        stroke=stroke if width > 1.2 else FRAME_COLOR, width=width, ref=aid)
         else:
-            sh = Shape(f"n_{aid}", "rect", x, y, BW, BH, name, header=aid, stroke=stroke, width=width, ref=aid)
+            sh = Shape(f"n_{aid}", "rect", x, y, BW, BH, name, header=aid, stroke=stroke, width=width, ref=aid,
+                       fill="#EDE7F6" if a.get("subprocess") else "#FFFFFF")
         pos[aid] = sh
         S(sh)
         place_docs(aid, x, y + sh.h + 6)

@@ -6,7 +6,7 @@ import copy
 import re
 from typing import Any, Iterator
 
-SCHEMA_VERSION = "1.1"
+SCHEMA_VERSION = "2.0"
 
 STATUSES = {
     "fact": "事实",
@@ -125,6 +125,9 @@ def normalize(raw: dict) -> dict:
     proc["outputs"] = to_claims(p.get("outputs"))
     split = p.get("split_suggestion")
     proc["split_suggestion"] = to_claim(split) if split and to_claim(split)["text"] else None
+    proc["overview"] = to_claim(p.get("overview"))
+    proc["terms"] = [{"name": str(t.get("name") or "").strip(), "definition": to_claim(t.get("definition"))}
+                     for t in _list(p.get("terms")) if isinstance(t, dict) and t.get("name")]
     out["process"] = proc
     out["understanding"] = normalize_understanding(d.get("understanding"))
 
@@ -146,6 +149,7 @@ def normalize(raw: dict) -> dict:
             "inputs": to_claims(s.get("inputs")),
             "outputs": to_claims(s.get("outputs")),
             "exit_criteria": to_claims(s.get("exit_criteria")),
+            "deliverables": to_claims(s.get("deliverables")),
         })
     out["stages"] = stages
     stage_by_name = {s["name"]["text"]: s["id"] for s in stages}
@@ -183,6 +187,7 @@ def normalize(raw: dict) -> dict:
             "deliverables": to_claims(a.get("deliverables")),
             "parent": str(a["parent"]) if a.get("parent") not in (None, "") else None,
             "sub_mode": "parallel" if a.get("sub_mode") == "parallel" else "sequence",
+            "subprocess": str(a["subprocess"]) if a.get("subprocess") else None,
         })
     by_id = {a["id"]: a for a in acts}
     by_name = {a["name"]["text"]: a["id"] for a in acts if not a["parent"]}
@@ -256,7 +261,70 @@ def normalize(raw: dict) -> dict:
         })
     out["questions"] = qs
     out["coverage"] = normalize_coverage(d.get("coverage"))
+    out["suggestions"] = normalize_suggestions(d.get("suggestions"))
+    out["subprocesses"] = []
+    for i, sp in enumerate(_list(d.get("subprocesses")), 1):
+        if isinstance(sp, dict) and isinstance(sp.get("definition"), dict):
+            sub = normalize(dict(sp["definition"], subprocesses=[], templates=[]))
+            out["subprocesses"].append({"id": _id(sp.get("id"), f"SP{i}"), "owner": str(sp.get("owner") or ""),
+                                        "definition": sub})
+    out["templates"] = [normalize_template(t, i) for i, t in enumerate(_list(d.get("templates")), 1)
+                        if isinstance(t, dict) and t.get("name")]
     return out
+
+
+SUGGESTION_KINDS = {"question": "疑问", "gap": "缺失", "conflict": "冲突", "improve": "改进建议"}
+
+
+def normalize_suggestions(value: Any) -> list[dict]:
+    out = []
+    for i, s in enumerate(_list(value), 1):
+        if isinstance(s, str):
+            s = {"text": s}
+        if not isinstance(s, dict) or not str(s.get("text") or "").strip():
+            continue
+        kind = s.get("kind") if s.get("kind") in SUGGESTION_KINDS else "improve"
+        state = s.get("state") if s.get("state") in ("open", "accepted", "rejected") else "open"
+        out.append({"id": _id(s.get("id"), f"A{i:02d}"), "kind": kind, "text": str(s["text"]).strip(),
+                    "reason": str(s.get("reason") or ""), "sources": sources(s.get("sources")),
+                    "state": state, "response": str(s.get("response") or "")})
+    return out
+
+
+TEMPLATE_FORMATS = ("xlsx", "docx", "md")
+
+
+def normalize_template(t: dict, i: int = 1) -> dict:
+    sections = []
+    for sec in _list(t.get("sections")):
+        if not isinstance(sec, dict):
+            continue
+        fields = []
+        for f in _list(sec.get("fields")):
+            if isinstance(f, str):
+                f = {"name": f}
+            if isinstance(f, dict) and f.get("name"):
+                fields.append({"name": str(f["name"]), "type": str(f.get("type") or "文本"),
+                               "required": bool(f.get("required")),
+                               "options": [str(o) for o in _list(f.get("options"))],
+                               "note": str(f.get("note") or "")})
+        columns = [str(c.get("name") if isinstance(c, dict) else c) for c in _list(sec.get("columns"))]
+        rows = [[str(x) for x in row] for row in _list(sec.get("rows")) if isinstance(row, list)]
+        sections.append({"title": str(sec.get("title") or ""), "fields": fields, "columns": columns, "rows": rows})
+    return {
+        "id": _id(t.get("id"), f"T{i:02d}"),
+        "name": str(t["name"]).strip(),
+        "kind": str(t.get("kind") or "表单"),
+        "format": t.get("format") if t.get("format") in TEMPLATE_FORMATS else "xlsx",
+        "purpose": str(t.get("purpose") or ""),
+        "activities": [str(x) for x in _list(t.get("activities"))],
+        "owner": str(t.get("owner") or ""),
+        "receiver": str(t.get("receiver") or ""),
+        "based_on": str(t.get("based_on") or ""),
+        "changes": [str(x) for x in _list(t.get("changes"))],
+        "sections": sections,
+        "file": str(t.get("file") or ""),
+    }
 
 
 UNDERSTANDING_FIELDS = {
@@ -356,7 +424,7 @@ def ensure_terminals(d: dict) -> None:
         name = copy.deepcopy(src) if src["text"] else claim("开始" if kind == "start" else "结束", "inference")
         acts.append({"id": nid, "name": name, "kind": kind, "stage": None, "role": None,
                      "description": claim("", "missing"), "inputs": [], "outputs": [], "deliverables": [],
-                     "parent": None, "sub_mode": "sequence"})
+                     "parent": None, "sub_mode": "sequence", "subprocess": None})
         for t in targets:
             f, to = (nid, t) if kind == "start" else (t, nid)
             d["relations"].append({"id": f"F{len(d['relations']) + 1:02d}x", "from": f, "to": to, "type": "sequence",
@@ -386,6 +454,11 @@ def iter_claims(d: dict) -> Iterator[tuple[str, dict]]:
             yield f"process.{k}[{i}]", c
     if p.get("split_suggestion"):
         yield "process.split_suggestion", p["split_suggestion"]
+    if (p.get("overview") or {}).get("text"):
+        yield "process.overview", p["overview"]
+    for i, t in enumerate(p.get("terms") or []):
+        if t["definition"]["text"]:
+            yield f"process.terms[{i}]", t["definition"]
     u = d.get("understanding")
     if u:
         for k in UNDERSTANDING_FIELDS:
@@ -404,8 +477,8 @@ def iter_claims(d: dict) -> Iterator[tuple[str, dict]]:
     for s in d["stages"]:
         yield f"stages.{s['id']}.name", s["name"]
         yield f"stages.{s['id']}.goal", s["goal"]
-        for k in ("inputs", "outputs", "exit_criteria"):
-            for i, c in enumerate(s[k]):
+        for k in ("inputs", "outputs", "exit_criteria", "deliverables"):
+            for i, c in enumerate(s.get(k) or []):
                 yield f"stages.{s['id']}.{k}[{i}]", c
     for a in d["activities"]:
         yield f"activities.{a['id']}.name", a["name"]

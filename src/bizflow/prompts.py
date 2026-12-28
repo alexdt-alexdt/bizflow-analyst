@@ -64,6 +64,7 @@ VISION_PROMPT = """这是业务资料中的一页图片，可能包含流程图�
 - 如果是流程图：列出泳道或角色、每个节点的编号和名称、节点所属角色、节点之间的连线方向和连线上的条件、分组框、交付件、判断和回退。
 - 如果是组织图：列出层级和汇报关系。
 - 如果是扫描文字或表格：转写文字内容。
+如果图片与业务流程无关（例如图标、装饰或无关截图），只输出“无关”。
 只描述图中能看到的内容，不要补充推测。"""
 
 EVIDENCE_SYSTEM = """你是业务流程分析师的助手。请从下面的资料片段中提取与业务流程有关的证据，保留出处。
@@ -93,7 +94,15 @@ CLAIM_GUIDE = """
 结论写成 {"text": "内容", "status": "fact|inference|missing|conflict|confirmed", "sources": ["文件名#位置"]}。
 fact 是资料明确给出的；inference 是依据上下文归纳的；missing 是资料没有提供的；conflict 是资料之间不一致的；
 confirmed 是用户人工确认的，sources 写确认编号，例如 "C01"。
-文件名和位置必须与资料片段标题完全一致。每条结论都要有出处。
+文件名和位置必须与资料片段标题完全一致。每条结论都要有出处，缺失项引用发现缺口的位置。
+"""
+
+SUGGESTION_GUIDE = """
+suggestions 是 AI 主动提出、供用户讨论的事项：
+[{"id": "A01", "kind": "question|gap|conflict|improve", "text": "事项", "reason": "依据或理由",
+  "sources": ["文件名#位置"], "state": "open|accepted|rejected", "response": "用户的回应"}]
+question 是需要澄清的疑问；gap 是资料缺失的关键环节；conflict 是资料冲突；improve 是对业务做法的改进建议。
+只提影响业务理解和流程结构的事项，最多 5 条。改进建议在用户认可前不能写进流程定义。
 """
 
 UNDERSTANDING_GUIDE = CLAIM_GUIDE + """
@@ -102,100 +111,92 @@ UNDERSTANDING_GUIDE = CLAIM_GUIDE + """
   "summary": "用一段通俗的中文讲清这项业务是什么、为什么做、怎样运转",
   "object": 结论, "essence": 结论, "value": 结论, "boundary": 结论,
   "participants": [结论], "decisions": [结论], "lifecycle": [结论], "terms": [结论], "materials": [结论]
-}}
+}, "suggestions": [...]}
 object 是被处理的业务对象；essence 是这项业务真正要解决的问题和核心逻辑；value 是业务价值；boundary 是范围边界。
-participants 写各参与方及其在业务中的作用；decisions 写关键业务决策和判断依据；lifecycle 写业务对象经历的状态变化；
+participants 写各参与方及其作用；decisions 写关键业务决策和判断依据；lifecycle 写业务对象经历的状态变化；
 terms 写关键术语的含义；materials 写各份资料的性质和相互关系。
-"""
+""" + SUGGESTION_GUIDE
 
 UNDERSTAND_SYSTEM = f"""你是一名资深业务分析师。请先通读资料，理解这项业务的本质。这一步不要画流程，也不要罗列细节步骤。
 关注业务本身如何运转，忽略审批系统的表单和线上流转配置。从具体实例中提炼共性。不要虚构业务事实。
+同时对照资料，主动提出需要和用户讨论的疑问、缺失、冲突和改进建议。
 使用中文，只输出 JSON。
 {UNDERSTANDING_GUIDE}"""
 
-SKELETON_GUIDE = CLAIM_GUIDE + """
-阶段骨架 JSON：
+DISCUSS_SYSTEM = f"""你是一名资深业务分析师，正在和用户讨论一项业务的本质。
+根据用户的回复更新业务理解，并回应用户：
+- 用户纠正或补充的内容要采纳，标为 confirmed 并引用本次确认编号。
+- 用户回答了某条事项时，更新该事项的 state 和 response。疑问得到解答或改进建议被认可写 accepted，否定或忽略写 rejected。
+- 用户提问时，依据原始资料回答。
+- 仍有关键疑问时可以继续追问，但不要追问细节。
+输出 JSON：{{"reply": "给用户的中文回应", "understanding": 更新后的业务理解, "suggestions": 更新后的全部事项}}
+{UNDERSTANDING_GUIDE}"""
+
+DEFINITION_GUIDE = CLAIM_GUIDE + """
+流程和阶段定义 JSON：
 {
-  "process": {"name": 结论, "purpose": 结论, "scope": 结论, "start": 结论, "end": 结论,
-              "inputs": [结论], "outputs": [结论], "split_suggestion": 结论或null},
+  "process": {"name": 结论, "overview": 结论, "purpose": 结论, "scope": 结论, "start": 结论, "end": 结论,
+              "inputs": [结论], "outputs": [结论], "terms": [{"name": "术语", "definition": 结论}],
+              "split_suggestion": 结论或null},
   "roles": [{"id": "R1", "name": "角色名", "responsibilities": [结论]}],
-  "stages": [{"id": "S1", "name": 结论, "goal": 结论, "inputs": [结论], "outputs": [结论], "exit_criteria": [结论],
-              "outline": ["本阶段的主要活动名称"], "refs": ["文件名#位置"]}]
+  "stages": [{"id": "S1", "name": 结论, "goal": 结论, "inputs": [结论], "outputs": [结论],
+              "deliverables": [结论], "exit_criteria": [结论]}],
+  "activities": [{"id": "010", "name": 结论, "kind": "task|decision|external", "stage": "S1", "role": "R1",
+                  "description": 结论, "inputs": [结论], "outputs": [结论], "deliverables": [结论]}],
+  "groups": [{"id": "G1", "name": 结论, "mode": "parallel", "members": ["040", "050"]}],
+  "relations": [{"from": "010", "to": "020", "type": "sequence|branch|parallel|join|rework|escalate|monitor|call",
+                 "condition": "分支条件", "status": "fact", "sources": ["文件名#位置"]}],
+  "start": {"name": 结论, "to": ["入口活动编号"]},
+  "ends": [{"name": 结论, "from": ["结束前的活动编号"], "condition": "可选条件"}],
+  "rules": [结论],
+  "variants": [{"condition": "适用条件", "requirement": 结论, "activities": ["010"]}],
+  "conflicts": [{"topic": "冲突主题", "alternatives": [结论, 结论], "adopted": "当前采用的说法"}],
+  "cases": [{"name": "案例名", "origin": "source|derived", "path": ["START", "010", "END"], "expected": 结论}],
+  "questions": [{"topic": "主题", "question": "问题", "impact": "skeleton", "status": "missing|conflict|inference",
+                 "sources": ["文件名#位置"], "current": "当前处理方式"}]
 }
-角色按决策层、管理层、执行层排列。阶段按业务先后排列。
-refs 列出与该阶段有关的全部资料位置，后续会据此回读原文。
+为减少篇幅，活动的 description、inputs、outputs、deliverables 与活动名称出处相同时可直接写字符串；
+阶段的 goal、inputs、outputs、deliverables、exit_criteria 与阶段名称出处相同时也可直接写字符串。
+角色按决策层、管理层、执行层排列。阶段按先后排列。活动编号沿用资料编号，否则用 010、020。
+判断节点用 kind=decision，每个出口写 condition。并行开展的一组活动放进 groups，组内不连线。
+回退用 rework，提交上级决策用 escalate，贯穿跟踪用 monitor（从跟踪活动指向被跟踪活动），调用外部流程用 call。这些关系也可以带 condition。
+exit_criteria 写成可以判断是否满足的合格标准。deliverables 只写正式交付的文件或实物。
+cases 的路径从 START 到 END（多个终点依次为 END、END2）。有真实案例写 source，否则推演 1 到 2 条写 derived。
+待确认问题最多 5 个，只保留影响流程结构的问题。
 """
 
-SKELETON_SYSTEM = f"""你是一名资深业务分析师。请依据已经形成的业务理解和原始资料，划分业务流程的阶段骨架。
-阶段应体现业务对象的实质推进，每个阶段有明确的目标和通过标准。只列主要活动名称，不要展开细节。
+DEFINE_SYSTEM = f"""你是一名资深业务分析师。请依据已经和用户对齐的业务理解和原始资料，给出流程和阶段定义。
+这一版只写到阶段和主要活动，不要拆分子活动。主要活动是由一个角色负责、产生明确业务结果的工作单元。
+只描述业务本身如何运转。区分通用规则和特例。不要虚构业务事实。
+用户已认可的改进建议要体现在定义中；未认可的建议不要写入。
 一个资料目录默认对应一个业务流，确实应拆分时在 split_suggestion 中说明。
 使用中文，只输出 JSON。
-{SKELETON_GUIDE}"""
+{DEFINITION_GUIDE}"""
 
 STAGE_GUIDE = CLAIM_GUIDE + """
-阶段拆解 JSON：
+阶段内容 JSON：
 {
+  "summary": "用中文说明改了什么、依据是什么",
+  "stage": {"name": 结论, "goal": 结论, "inputs": [结论], "outputs": [结论], "deliverables": [结论], "exit_criteria": [结论]},
   "activities": [{"id": "010", "name": 结论, "kind": "task|decision|external", "role": "R1",
                   "description": 结论, "inputs": [结论], "outputs": [结论], "deliverables": [结论],
-                  "sub_mode": "sequence|parallel",
+                  "sub_mode": "sequence|parallel", "subprocess": "已有子流程编号或null",
                   "sub_activities": [{"id": "010.1", "name": 结论, "kind": "task|decision", "role": "R1",
                                       "description": 结论, "inputs": [结论], "outputs": [结论], "deliverables": [结论]}]}],
   "relations": [{"from": "010", "to": "020", "type": "sequence|branch|parallel|join|rework|escalate|monitor|call",
                  "condition": "分支条件", "status": "fact", "sources": ["文件名#位置"]}],
   "rules": [结论],
-  "variants": [{"condition": "适用条件", "requirement": 结论, "activities": ["010"]}],
-  "questions": [{"topic": "主题", "question": "问题", "impact": "skeleton", "status": "missing|conflict|inference",
-                 "sources": ["文件名#位置"], "current": "当前处理方式"}]
+  "variants": [{"condition": "适用条件", "requirement": 结论, "activities": ["010"]}]
 }
-为减少篇幅，description、inputs、outputs、deliverables 如果与所属活动的名称出处和性质相同，可以直接写成字符串。
+description、inputs、outputs、deliverables 与活动名称出处相同时可直接写字符串。
 """
 
-STAGE_SYSTEM = f"""你是一名资深业务分析师。请回读原始资料，把指定阶段拆解为活动和子活动。
-
-拆解粒度：
-1. 活动是由一个角色负责、产生一个明确业务结果的工作单元。
-2. 资料描述了某个活动内部的多个步骤、多个参与方或多项检查时，把它们拆成 sub_activities。每个子活动都应有独立的业务动作或产出。
-3. 资料没有给出内部步骤的活动保持原样，不要凭空拆分。
-4. 不要把表单填写、系统点击等操作细节当成活动。
-
-要求：
-- 只拆解本阶段。不要输出开始和结束节点。
-- relations 只写本阶段内部的关系。顶层活动之间连线；同一父活动下的子活动之间可以连线；不要把子活动连到父活动之外。
-- 判断节点用 kind=decision，每个出口写 condition。
-- 活动编号沿用资料中的编号，否则使用指定的编号起点，按 10 递增。子活动编号为“父编号.序号”。
-- role 使用给定的角色编号。
-- deliverables 只写正式交付的文件或实物。
-- rules 写通用规则，variants 写特定条件下的特例。
-- 只提影响流程骨架的问题。
-- 使用中文，只输出 JSON。
+STAGE_SYSTEM = f"""你是一名资深业务分析师。请回读原始资料，按用户要求修改指定阶段。
+只修改用户要求涉及的内容，保留其余活动和编号。用户明确提供的内容标为 confirmed 并引用本次确认编号。
+只有用户要求拆细时才新增 sub_activities，已有的子活动和 subprocess 保持不变。
+relations 只写本阶段内部的关系。不要输出开始和结束节点。role 使用给定的角色编号。
+使用中文，只输出 JSON。
 {STAGE_GUIDE}"""
-
-ASSEMBLE_SYSTEM = f"""你是一名资深业务分析师。各阶段的活动已经拆解完成。请把它们连接成完整流程。
-输出 JSON：
-{{
-  "start": {{"name": 结论, "to": ["入口活动编号"]}},
-  "ends": [{{"name": 结论, "from": ["结束前的活动编号"], "condition": "可选条件"}}],
-  "relations": [{{"from": "活动编号", "to": "活动编号", "type": "sequence|branch|parallel|join|rework|escalate|monitor|call",
-                 "condition": "", "status": "fact", "sources": ["文件名#位置"]}}],
-  "rules": [结论],
-  "variants": [{{"condition": "适用条件", "requirement": 结论, "activities": ["活动编号"]}}],
-  "conflicts": [{{"topic": "冲突主题", "alternatives": [结论, 结论], "adopted": "当前采用的说法"}}],
-  "cases": [{{"name": "案例名", "origin": "source|derived", "path": ["START", "活动编号", "END"], "expected": 结论}}],
-  "questions": [{{"topic": "主题", "question": "问题", "impact": "skeleton", "status": "missing|conflict|inference",
-                 "sources": ["文件名#位置"], "current": "当前处理方式"}}]
-}}
-relations 只补充跨阶段的关系，以及阶段内部遗漏的关系，只连接顶层活动。
-cases 的路径从 START 开始，到 END 结束（多个终点依次为 END、END2）。资料中有真实案例时 origin 写 source，否则推演 1 到 3 条并写 derived。
-待确认问题最多 5 个，只保留影响流程骨架的问题。使用中文，只输出 JSON。
-{CLAIM_GUIDE}"""
-
-COVERAGE_SYSTEM = f"""你是一名业务流程审核员。请对照原始资料，检查当前流程是否遗漏了有业务意义的内容。
-先找出资料中的业务事项（活动、步骤、判断、交接、规则、特例、交付件），再判断它们是否已经体现在流程中。
-输出 JSON：
-{{"checked": 检查的业务事项数量,
-  "omissions": [{{"content": 结论, "stage": "应归属的阶段编号", "suggestion": "建议如何补充"}}]}}
-只报告确实遗漏且影响业务理解的事项。忽略系统操作细节、文字错误和无关背景。使用中文，只输出 JSON。
-{CLAIM_GUIDE}"""
 
 REFINE_SYSTEM = f"""你是一名资深业务分析师。请回读原始资料，把指定活动拆细为子活动。
 输出 JSON：
@@ -210,25 +211,59 @@ REFINE_SYSTEM = f"""你是一名资深业务分析师。请回读原始资料，
 description、inputs、outputs、deliverables 与名称出处相同时可直接写字符串。使用中文，只输出 JSON。
 {CLAIM_GUIDE}"""
 
+SUBPROCESS_SYSTEM = f"""你是一名资深业务分析师。请把主流程中的指定活动展开为一个独立的子流程。
+子流程的起点和终点要与该活动在主流程中的输入和输出衔接。尽量沿用主流程的角色编号。
+在输出 JSON 顶层增加 "summary"，说明子流程的划分思路。使用中文，只输出 JSON。
+{DEFINITION_GUIDE}"""
+
+SUGGEST_SYSTEM = f"""你是一名资深业务分析师。请对照原始资料审阅当前流程定义，提出改进建议。
+关注遗漏的关键业务事项、不合理的阶段划分、职责不清、缺失的合格标准和交付件、可以简化的环节。
+输出 JSON：{{"suggestions": [...]}}
+使用中文，只输出 JSON。
+{SUGGESTION_GUIDE}"""
+
 INTENT_SYSTEM = """你是业务流程分析会话的助手。判断用户这句话想做什么，只输出 JSON：
-{"action": "continue|cancel|exit|show|answer|understanding|skeleton|refine|rethink|edit|fill",
- "target": "相关的阶段或活动编号，可为空",
- "instruction": "整理后的用户要求"}
+{"action": "continue|cancel|exit|show|answer|understanding|edit|refine|subprocess|suggest|finalize|template",
+ "target": "相关的阶段、活动或模板编号，可为空"}
 - continue：确认当前内容或拟改内容，继续
 - cancel：放弃当前拟改内容
 - exit：结束会话
 - show：重新查看当前内容
-- answer：用户在提问，想了解原因或依据，不要求修改
-- understanding：修改对业务本质、对象、目的、边界、参与方的理解
-- skeleton：合并、拆分、增删、重排或调整阶段，或调整角色和流程概述
+- answer：用户在提问，不要求修改
+- understanding：修改对业务本质的理解
+- edit：修改流程、阶段、角色或活动。只涉及一个阶段时 target 写阶段编号，否则留空
 - refine：把某个活动拆细为子活动，target 为活动编号
-- rethink：重新理解并重新拆解某个阶段，target 为阶段编号
-- edit：修改具体活动、关系、规则或回答待确认问题，target 尽量给出阶段编号
-- fill：把遗漏检查发现的事项补进流程
+- subprocess：把某个活动拆成独立子流程，或修改已有子流程，target 为活动编号
+- suggest：请 AI 提出改进建议
+- finalize：流程已经定稿，进入模板整理
+- template：修改、新增或删除模板
 """
 
 ANSWER_SYSTEM = """你是业务流程分析会话的助手。请根据当前分析结果和原始资料，用简洁的中文回答用户的问题，并说明依据。
 不要修改任何内容。只输出 JSON：{"answer": "回答"}"""
+
+TEMPLATE_GUIDE = """
+模板 JSON：
+{"templates": [{
+  "id": "T01", "name": "模板名称", "kind": "表单|检查清单|报告|台账",
+  "format": "xlsx|docx|md", "purpose": "用途",
+  "activities": ["使用该模板的活动编号"], "owner": "填写角色", "receiver": "接收角色",
+  "based_on": "依据的已有模板文件名，新建时为空",
+  "changes": ["相对已有模板的改动及原因"],
+  "sections": [{"title": "分区标题",
+                "fields": [{"name": "字段名", "type": "文本|数字|日期|选项|人员|附件", "required": true,
+                            "options": ["可选项"], "note": "填写说明"}],
+                "columns": ["明细表列名"], "rows": [["预置行内容"]]}]
+}]}
+fields 用于逐项填写的信息；columns 和 rows 用于明细表或检查清单。检查清单的 rows 预置检查项。用不到的字段可以省略。
+"""
+
+TEMPLATE_SYSTEM = f"""你是一名资深业务分析师。流程已经定稿，请为它整理配套模板。
+找出需要模板支撑的输入、输出和交付件。资料中已有模板时在其基础上优化，缺少时新建。
+模板内容要覆盖对应活动需要记录的信息和阶段通过的合格标准，做到可以直接填写使用。
+格式遵循客户提供的文档习惯，默认使用 xlsx；只有客户同类模板明显使用其他格式时才改用 docx 或 md。
+只生成确有必要的模板，不要为每个活动都建模板。使用中文，只输出 JSON。
+{TEMPLATE_GUIDE}"""
 
 
 def correction_system(base: str) -> str:
