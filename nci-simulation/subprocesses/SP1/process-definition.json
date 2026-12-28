@@ -1,0 +1,1279 @@
+{
+  "schema_version": "2.0",
+  "meta": {
+    "version": 6,
+    "created_at": "2026-12-28T12:48:49+00:00",
+    "source_dir": "/cursor/stores/bc-2cc9342b-de36-400c-8ae6-0a22246a1496/uploads",
+    "change": "会话修订：根据用户补充，将 020-1 必要性审核和 020-2 合理性审核改为判断节点：审核通过则继续，不通过则退回 010，由",
+    "model": "m",
+    "warnings": []
+  },
+  "sources": [
+    {
+      "file": "01 物料认证小组运作规范.pdf",
+      "kind": "pdf",
+      "units": 8,
+      "locations": [
+        "第1页",
+        "第2页",
+        "第3页",
+        "第4页",
+        "第5页",
+        "第6页",
+        "第7页",
+        "第8页"
+      ]
+    },
+    {
+      "file": "02 物料认证流程文件V1.1.pdf",
+      "kind": "pdf",
+      "units": 7,
+      "locations": [
+        "第1页",
+        "第2页",
+        "第3页",
+        "第4页",
+        "第5页",
+        "第6页",
+        "第7页"
+      ]
+    }
+  ],
+  "confirmations": [
+    {
+      "id": "C01",
+      "question_id": null,
+      "question": "",
+      "answer": "采纳 A01",
+      "author": "用户",
+      "at": "2026-12-28T12:39:35+00:00",
+      "version": 1
+    },
+    {
+      "id": "C02",
+      "question_id": null,
+      "question": "",
+      "answer": "采纳 A02 两项审核不通过时都退回需求人修改后重新提交",
+      "author": "用户",
+      "at": "2026-12-28T12:47:55+00:00",
+      "version": 2
+    },
+    {
+      "id": "C03",
+      "question_id": null,
+      "question": "",
+      "answer": "把030拆成子流程",
+      "author": "用户",
+      "at": "2026-12-28T12:48:25+00:00",
+      "version": 3
+    },
+    {
+      "id": "C04",
+      "question_id": null,
+      "question": "",
+      "answer": "真实案例 示例物料认证：START → 010 → 020-1 → 020-2 → 020-3 → 030 → 040-2 → 040-3 → 040-7 → 050 → 060 → 070-2 → 070-3 → 070-7 → 080 → 090 → END",
+      "author": "用户",
+      "at": "2026-12-28T12:48:34+00:00",
+      "version": 4
+    }
+  ],
+  "process": {
+    "name": {
+      "text": "物料采购/索样子流程",
+      "status": "fact",
+      "sources": [
+        {
+          "file": "02 物料认证流程文件V1.1.pdf",
+          "location": "第2页"
+        },
+        {
+          "file": "02 物料认证流程文件V1.1.pdf",
+          "location": "第6页"
+        }
+      ]
+    },
+    "purpose": {
+      "text": "取得物料认证所需的样品和文件资料",
+      "status": "fact",
+      "sources": [
+        {
+          "file": "02 物料认证流程文件V1.1.pdf",
+          "location": "第2页"
+        },
+        {
+          "file": "02 物料认证流程文件V1.1.pdf",
+          "location": "第6页"
+        }
+      ]
+    },
+    "scope": {
+      "text": "从提出物料需求开始，到合格物料导入结束。覆盖公司14个物料族的物料认证；新供应商开发走供应商认证流程，试产执行遵循公司试产流程。",
+      "status": "fact",
+      "sources": [
+        {
+          "file": "01 物料认证小组运作规范.pdf",
+          "location": "第2页"
+        },
+        {
+          "file": "01 物料认证小组运作规范.pdf",
+          "location": "第4页"
+        },
+        {
+          "file": "01 物料认证小组运作规范.pdf",
+          "location": "第5页"
+        },
+        {
+          "file": "01 物料认证小组运作规范.pdf",
+          "location": "第6页"
+        },
+        {
+          "file": "01 物料认证小组运作规范.pdf",
+          "location": "第7页"
+        },
+        {
+          "file": "02 物料认证流程文件V1.1.pdf",
+          "location": "第2页"
+        },
+        {
+          "file": "02 物料认证流程文件V1.1.pdf",
+          "location": "第3页"
+        },
+        {
+          "file": "02 物料认证流程文件V1.1.pdf",
+          "location": "第6页"
+        },
+        {
+          "file": "02 物料认证流程文件V1.1.pdf",
+          "location": "第7页"
+        }
+      ]
+    },
+    "start": {
+      "text": "收到审核通过的物料需求单",
+      "status": "fact",
+      "sources": [
+        {
+          "file": "02 物料认证流程文件V1.1.pdf",
+          "location": "第2页"
+        },
+        {
+          "file": "02 物料认证流程文件V1.1.pdf",
+          "location": "第6页"
+        }
+      ]
+    },
+    "end": {
+      "text": "样品和资料交付认证",
+      "status": "fact",
+      "sources": [
+        {
+          "file": "02 物料认证流程文件V1.1.pdf",
+          "location": "第2页"
+        },
+        {
+          "file": "02 物料认证流程文件V1.1.pdf",
+          "location": "第6页"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "text": "物料需求单",
+        "status": "fact",
+        "sources": [
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第2页"
+          },
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第6页"
+          }
+        ]
+      },
+      {
+        "text": "图纸",
+        "status": "fact",
+        "sources": [
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第2页"
+          },
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第6页"
+          }
+        ]
+      },
+      {
+        "text": "技术要求",
+        "status": "fact",
+        "sources": [
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第2页"
+          },
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第6页"
+          }
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "text": "样品",
+        "status": "fact",
+        "sources": [
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第2页"
+          },
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第6页"
+          }
+        ]
+      },
+      {
+        "text": "物料规格书",
+        "status": "fact",
+        "sources": [
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第2页"
+          },
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第6页"
+          }
+        ]
+      },
+      {
+        "text": "相关资料",
+        "status": "fact",
+        "sources": [
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第2页"
+          },
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第6页"
+          }
+        ]
+      }
+    ],
+    "split_suggestion": null,
+    "overview": {
+      "text": "",
+      "status": "missing",
+      "sources": []
+    },
+    "terms": []
+  },
+  "understanding": null,
+  "roles": [
+    {
+      "id": "R5",
+      "name": "采购工程师",
+      "responsibilities": [
+        {
+          "text": "根据物料需求单采购/索样",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        },
+        {
+          "text": "要求供应商提供技术认证所需文件资料",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "R12",
+      "name": "供应商",
+      "responsibilities": [
+        {
+          "text": "提供样品",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        },
+        {
+          "text": "提供物料规格书及相关资料",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "stages": [
+    {
+      "id": "S1",
+      "name": {
+        "text": "提出索样要求",
+        "status": "fact",
+        "sources": [
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第2页"
+          },
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第6页"
+          }
+        ]
+      },
+      "goal": {
+        "text": "向供方传达物料需求和技术要求",
+        "status": "fact",
+        "sources": [
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第2页"
+          },
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第6页"
+          }
+        ]
+      },
+      "inputs": [
+        {
+          "text": "物料需求单",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        },
+        {
+          "text": "图纸",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        },
+        {
+          "text": "技术要求",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        }
+      ],
+      "outputs": [],
+      "exit_criteria": [
+        {
+          "text": "供方已收到索样要求和相关技术资料",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        }
+      ],
+      "deliverables": []
+    },
+    {
+      "id": "S2",
+      "name": {
+        "text": "获取样品和资料",
+        "status": "fact",
+        "sources": [
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第2页"
+          },
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第6页"
+          }
+        ]
+      },
+      "goal": {
+        "text": "取得样品及认证所需文件资料",
+        "status": "fact",
+        "sources": [
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第2页"
+          },
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第6页"
+          }
+        ]
+      },
+      "inputs": [
+        {
+          "text": "物料需求单",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        },
+        {
+          "text": "图纸",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        },
+        {
+          "text": "技术要求",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "text": "样品",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        },
+        {
+          "text": "物料规格书",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        },
+        {
+          "text": "相关资料",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        }
+      ],
+      "exit_criteria": [
+        {
+          "text": "样品已到位",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        },
+        {
+          "text": "物料规格书及相关资料已到位",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        }
+      ],
+      "deliverables": [
+        {
+          "text": "样品",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        },
+        {
+          "text": "物料规格书",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        },
+        {
+          "text": "相关资料",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S3",
+      "name": {
+        "text": "交付认证",
+        "status": "fact",
+        "sources": [
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第2页"
+          },
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第6页"
+          }
+        ]
+      },
+      "goal": {
+        "text": "将样品和资料交给后续认证环节",
+        "status": "fact",
+        "sources": [
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第2页"
+          },
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第6页"
+          }
+        ]
+      },
+      "inputs": [
+        {
+          "text": "样品",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        },
+        {
+          "text": "物料规格书",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        },
+        {
+          "text": "相关资料",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "text": "样品",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        },
+        {
+          "text": "物料规格书",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        },
+        {
+          "text": "相关资料",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        }
+      ],
+      "exit_criteria": [
+        {
+          "text": "样品和资料已交付后续认证环节",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        }
+      ],
+      "deliverables": [
+        {
+          "text": "样品",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        },
+        {
+          "text": "物料规格书",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        },
+        {
+          "text": "相关资料",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "activities": [
+    {
+      "id": "010",
+      "name": {
+        "text": "向供方提出索样要求",
+        "status": "fact",
+        "sources": [
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第2页"
+          },
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第6页"
+          }
+        ]
+      },
+      "kind": "task",
+      "stage": "S1",
+      "role": "R5",
+      "description": {
+        "text": "根据物料需求单向供方索要样品，并提供图纸和技术要求。",
+        "status": "fact",
+        "sources": [
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第2页"
+          },
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第6页"
+          }
+        ]
+      },
+      "inputs": [],
+      "outputs": [],
+      "deliverables": [],
+      "parent": null,
+      "sub_mode": "sequence",
+      "subprocess": null
+    },
+    {
+      "id": "020",
+      "name": {
+        "text": "提供样品",
+        "status": "fact",
+        "sources": [
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第2页"
+          },
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第6页"
+          }
+        ]
+      },
+      "kind": "task",
+      "stage": "S2",
+      "role": "R12",
+      "description": {
+        "text": "按要求提供物料样品。",
+        "status": "fact",
+        "sources": [
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第2页"
+          },
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第6页"
+          }
+        ]
+      },
+      "inputs": [],
+      "outputs": [],
+      "deliverables": [
+        {
+          "text": "样品",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        }
+      ],
+      "parent": null,
+      "sub_mode": "sequence",
+      "subprocess": null
+    },
+    {
+      "id": "030",
+      "name": {
+        "text": "提供物料资料",
+        "status": "fact",
+        "sources": [
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第2页"
+          },
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第6页"
+          }
+        ]
+      },
+      "kind": "task",
+      "stage": "S2",
+      "role": "R12",
+      "description": {
+        "text": "提供技术认证需要的物料规格书及相关资料。",
+        "status": "fact",
+        "sources": [
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第2页"
+          },
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第6页"
+          }
+        ]
+      },
+      "inputs": [],
+      "outputs": [],
+      "deliverables": [
+        {
+          "text": "物料规格书",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        },
+        {
+          "text": "相关资料",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        }
+      ],
+      "parent": null,
+      "sub_mode": "sequence",
+      "subprocess": null
+    },
+    {
+      "id": "040",
+      "name": {
+        "text": "汇总交付样品和资料",
+        "status": "fact",
+        "sources": [
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第2页"
+          },
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第6页"
+          }
+        ]
+      },
+      "kind": "task",
+      "stage": "S3",
+      "role": "R5",
+      "description": {
+        "text": "汇总样品和资料，交给后续认证环节。",
+        "status": "inference",
+        "sources": [
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第6页"
+          }
+        ]
+      },
+      "inputs": [],
+      "outputs": [],
+      "deliverables": [
+        {
+          "text": "样品",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        },
+        {
+          "text": "物料规格书",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        },
+        {
+          "text": "相关资料",
+          "status": "fact",
+          "sources": [
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第2页"
+            },
+            {
+              "file": "02 物料认证流程文件V1.1.pdf",
+              "location": "第6页"
+            }
+          ]
+        }
+      ],
+      "parent": null,
+      "sub_mode": "sequence",
+      "subprocess": null
+    },
+    {
+      "id": "START",
+      "name": {
+        "text": "收到审核通过的物料需求单",
+        "status": "fact",
+        "sources": [
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第2页"
+          },
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第6页"
+          }
+        ]
+      },
+      "kind": "start",
+      "stage": null,
+      "role": null,
+      "description": {
+        "text": "",
+        "status": "missing",
+        "sources": []
+      },
+      "inputs": [],
+      "outputs": [],
+      "deliverables": [],
+      "parent": null,
+      "sub_mode": "sequence",
+      "subprocess": null
+    },
+    {
+      "id": "END",
+      "name": {
+        "text": "样品和资料交付认证",
+        "status": "fact",
+        "sources": [
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第2页"
+          },
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第6页"
+          }
+        ]
+      },
+      "kind": "end",
+      "stage": null,
+      "role": null,
+      "description": {
+        "text": "",
+        "status": "missing",
+        "sources": []
+      },
+      "inputs": [],
+      "outputs": [],
+      "deliverables": [],
+      "parent": null,
+      "sub_mode": "sequence",
+      "subprocess": null
+    }
+  ],
+  "groups": [
+    {
+      "id": "G1",
+      "name": {
+        "text": "供方提供样品和资料",
+        "status": "fact",
+        "sources": [
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第2页"
+          },
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第6页"
+          }
+        ]
+      },
+      "mode": "parallel",
+      "members": [
+        "020",
+        "030"
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "id": "F01",
+      "from": "010",
+      "to": "G1",
+      "type": "parallel",
+      "condition": "",
+      "status": "fact",
+      "sources": [
+        {
+          "file": "02 物料认证流程文件V1.1.pdf",
+          "location": "第2页"
+        },
+        {
+          "file": "02 物料认证流程文件V1.1.pdf",
+          "location": "第6页"
+        }
+      ]
+    },
+    {
+      "id": "F02",
+      "from": "G1",
+      "to": "040",
+      "type": "join",
+      "condition": "",
+      "status": "fact",
+      "sources": [
+        {
+          "file": "02 物料认证流程文件V1.1.pdf",
+          "location": "第2页"
+        },
+        {
+          "file": "02 物料认证流程文件V1.1.pdf",
+          "location": "第6页"
+        }
+      ]
+    },
+    {
+      "id": "F03x",
+      "from": "START",
+      "to": "010",
+      "type": "sequence",
+      "condition": "",
+      "status": "fact",
+      "sources": [
+        {
+          "file": "02 物料认证流程文件V1.1.pdf",
+          "location": "第2页"
+        },
+        {
+          "file": "02 物料认证流程文件V1.1.pdf",
+          "location": "第6页"
+        }
+      ]
+    },
+    {
+      "id": "F04x",
+      "from": "040",
+      "to": "END",
+      "type": "sequence",
+      "condition": "",
+      "status": "fact",
+      "sources": [
+        {
+          "file": "02 物料认证流程文件V1.1.pdf",
+          "location": "第2页"
+        },
+        {
+          "file": "02 物料认证流程文件V1.1.pdf",
+          "location": "第6页"
+        }
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "text": "对外沟通采用邮件等符合公司规定和合同法律的方式。",
+      "status": "fact",
+      "sources": [
+        {
+          "file": "01 物料认证小组运作规范.pdf",
+          "location": "第6页"
+        }
+      ]
+    }
+  ],
+  "variants": [],
+  "conflicts": [],
+  "cases": [
+    {
+      "name": "主流程",
+      "origin": "derived",
+      "path": [
+        "START",
+        "010",
+        "G1",
+        "040",
+        "END"
+      ],
+      "expected": {
+        "text": "样品和资料交付认证",
+        "status": "fact",
+        "sources": [
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第2页"
+          },
+          {
+            "file": "02 物料认证流程文件V1.1.pdf",
+            "location": "第6页"
+          }
+        ]
+      }
+    }
+  ],
+  "questions": [
+    {
+      "id": "Q01",
+      "topic": "采购与索样的区分",
+      "question": "什么情况下采用采购，什么情况下采用索样？",
+      "impact": "skeleton",
+      "status": "missing",
+      "sources": [
+        {
+          "file": "02 物料认证流程文件V1.1.pdf",
+          "location": "第6页"
+        }
+      ],
+      "current": "统一按索样处理"
+    }
+  ],
+  "coverage": null,
+  "suggestions": [],
+  "subprocesses": [],
+  "templates": []
+}

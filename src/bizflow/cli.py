@@ -18,13 +18,33 @@ from .output import ACCEPTANCE, FILES, check_consistency, list_versions, load_de
 from .validate import Report, replay, validate
 
 
+_shown = 0
+
+
+def _progress(msg: str | None) -> None:
+    global _shown
+    if msg is None:
+        if _shown:
+            sys.stderr.write("\r" + " " * _shown + "\r")
+            sys.stderr.flush()
+            _shown = 0
+        return
+    width = len(msg) * 2
+    sys.stderr.write("\r" + msg + " " * max(0, _shown - width))
+    sys.stderr.flush()
+    _shown = width
+
+
 def _log(msg: str) -> None:
+    _progress(None)
     print(msg, file=sys.stderr, flush=True)
 
 
 def _client() -> LLMClient:
     client = LLMClient(LLMConfig.from_env())
     client.log = _log
+    if sys.stderr.isatty():
+        client.progress = _progress
     return client
 
 
@@ -77,7 +97,7 @@ def cmd_chat(args) -> int:
     client = _client()
     s = open_session(client, src, out, log=_log, author=args.author, max_images=args.max_images,
                      max_questions=args.max_questions, hint=args.hint or "", restart=args.restart)
-    return run_chat(s)
+    return run_chat(s) if s else 0
 
 
 def _revise_material(out: Path, d: dict, reply: str) -> str:
