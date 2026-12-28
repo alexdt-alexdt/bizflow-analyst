@@ -13,13 +13,19 @@ class FakeLLM:
     def __init__(self):
         self.requests = []
         self.responses = []
+        self.handler = None
         fake = self
 
         class H(BaseHTTPRequestHandler):
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 fake.requests.append({"path": self.path, "auth": self.headers.get("Authorization"), "body": body})
-                content = fake.responses.pop(0) if fake.responses else sample()
+                if fake.responses:
+                    content = fake.responses.pop(0)
+                elif fake.handler:
+                    content = fake.handler(body)
+                else:
+                    content = sample()
                 if callable(content):
                     content = content(body)
                 if not isinstance(content, str):

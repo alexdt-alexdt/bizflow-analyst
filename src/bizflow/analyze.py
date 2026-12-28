@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Callable
 
@@ -28,16 +29,25 @@ def describe_pictures(client: LLMClient, corpus: Corpus, limit: int, log: Log) -
     pics = corpus.pictures
     # 独立图片优先，其次是疑似流程图页面
     pics = sorted(pics, key=lambda p: 0 if p.reason == "图片资料" else 1 if "流程图" in p.reason else 2)[:limit]
-    out = []
-    for i, p in enumerate(pics, 1):
-        log(f"识别图片 {i}/{len(pics)}：{p.file} {p.location}")
+    if not pics:
+        return []
+    log(f"正在识别 {len(pics)} 张图片")
+
+    def one(p):
         try:
-            text = client.chat([{"role": "user", "content": [
-                {"type": "text", "text": prompts.VISION_PROMPT}, image_part(p.png)]}], vision=True)
+            return client.chat([{"role": "user", "content": [
+                {"type": "text", "text": prompts.VISION_PROMPT}, image_part(p.png)]}], vision=True), None
         except LLMError as exc:
+            return "", exc
+
+    with ThreadPoolExecutor(max_workers=min(client.config.concurrency, len(pics))) as pool:
+        results = list(pool.map(one, pics))
+    out = []
+    for p, (text, exc) in zip(pics, results):
+        if exc:
             corpus.warnings.append(f"图片识别失败 {p.file} {p.location}：{exc}")
-            continue
-        out.append(Segment(p.file, p.location, "【图片识别结果】\n" + text.strip()))
+        elif text.strip() and not text.strip().startswith("无关"):
+            out.append(Segment(p.file, p.location, "【图片识别结果】\n" + text.strip()))
     return out
 
 
@@ -54,17 +64,20 @@ def _chunks(segments: list[Segment], size: int) -> list[list[Segment]]:
     return chunks
 
 
-def gather_material(client: LLMClient, segments: list[Segment], log: Log) -> str:
+def gather_material(client: LLMClient, segments: list[Segment], log: Log, limit: int = CHUNK_CHARS) -> str:
     text = _fmt(segments)
-    if len(text) <= CHUNK_CHARS:
+    if len(text) <= limit:
         return text
-    chunks = _chunks(segments, CHUNK_CHARS // 2)
-    evidence = []
-    for i, ch in enumerate(chunks, 1):
-        log(f"资料较长，分段提取证据 {i}/{len(chunks)}")
+    chunks = _chunks(segments, limit // 2)
+    log(f"资料较长，分 {len(chunks)} 段提取证据")
+
+    def one(ch):
         res = client.chat_json([{"role": "system", "content": prompts.EVIDENCE_SYSTEM},
-                                {"role": "user", "content": _fmt(ch)}])
-        evidence.extend(res.get("evidence") or [])
+                                {"role": "user", "content": _fmt(ch)}], fast=True)
+        return res.get("evidence") or []
+
+    with ThreadPoolExecutor(max_workers=min(client.config.concurrency, len(chunks))) as pool:
+        evidence = [e for part in pool.map(one, chunks) for e in part]
     return "\n".join(f"### 文件：{e.get('file')}｜位置：{e.get('location')}\n{e.get('content')}" for e in evidence)
 
 
@@ -103,6 +116,27 @@ def finalize(raw: dict, *, sources: list[dict], confirmations: list[dict], meta:
     return d
 
 
+def keep_extras(old: dict, raw: dict) -> dict:
+    """模型重写流程定义时，保留业务理解、覆盖检查和父子关系。"""
+    raw = dict(raw)
+    for k in ("understanding", "coverage", "suggestions", "subprocesses", "templates"):
+        if old.get(k) and not raw.get(k):
+            raw[k] = copy.deepcopy(old[k])
+    if isinstance(raw.get("activities"), list):
+        subs = {a["id"]: a["subprocess"] for a in old["activities"] if a.get("subprocess")}
+        raw["activities"] = [dict(a, subprocess=subs[str(a.get("id"))])
+                             if isinstance(a, dict) and "subprocess" not in a and str(a.get("id")) in subs else a
+                             for a in raw["activities"]]
+    parents = {a["id"]: a.get("parent") for a in old["activities"] if a.get("parent")}
+    acts = raw.get("activities")
+    if parents and isinstance(acts, list):
+        ids = {str(a.get("id")) for a in acts if isinstance(a, dict)}
+        raw["activities"] = [dict(a, parent=parents[str(a.get("id"))])
+                             if isinstance(a, dict) and "parent" not in a and parents.get(str(a.get("id"))) in ids
+                             else a for a in acts]
+    return raw
+
+
 def _repair(client: LLMClient, d: dict, log: Log, max_questions: int, rounds: int = 2) -> dict:
     for i in range(rounds):
         rep = validate(d)
@@ -117,6 +151,7 @@ def _repair(client: LLMClient, d: dict, log: Log, max_questions: int, rounds: in
         except LLMError as exc:
             log(f"自动修正失败：{exc}")
             return d
+        raw = keep_extras(d, raw)
         fixed = finalize(raw, sources=d["sources"], confirmations=d["confirmations"], meta=d["meta"],
                          max_questions=max_questions)
         if len(validate(fixed).errors) > len(rep.errors):
@@ -174,7 +209,7 @@ def parse_reply(reply: str, questions: list[dict]) -> list[tuple[str | None, str
 
 
 def revise(client: LLMClient, current: dict, reply: str, *, log: Log = print, author: str = "用户",
-           max_questions: int = MAX_QUESTIONS) -> dict:
+           max_questions: int = MAX_QUESTIONS, material: str = "") -> dict:
     if not reply.strip():
         raise ValueError("答复内容为空")
     qmap = {q["id"]: q for q in current["questions"]}
@@ -191,9 +226,12 @@ def revise(client: LLMClient, current: dict, reply: str, *, log: Log = print, au
     body = {k: v for k, v in current.items() if k not in ("meta", "sources")}
     user = ("当前流程定义：\n" + json.dumps(body, ensure_ascii=False) +
             "\n\n本次新增的人工确认：\n" + json.dumps(new, ensure_ascii=False, indent=1))
+    if material:
+        user += "\n\n原始资料：\n" + material
     raw = client.chat_json([{"role": "system", "content": prompts.REVISE_SYSTEM}, {"role": "user", "content": user}])
     meta = dict(current["meta"], version=version, created_at=now(),
                 change="根据人工确认 " + "、".join(c["id"] for c in new) + " 修订", model=client.config.model)
+    raw = keep_extras(current, raw)
     d = finalize(raw, sources=current["sources"], confirmations=confirmations, meta=meta, max_questions=max_questions)
     d = _repair(client, d, log, max_questions)
     used = {s.get("confirmation") for _, c in iter_claims(d) for s in c["sources"]}

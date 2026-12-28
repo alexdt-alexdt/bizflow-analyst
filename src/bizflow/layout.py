@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, field
 
+from .model import children_of
+
 LANE_COLORS = ("#DBEEF3", "#F2DCDA")
 STAGE_COLOR = "#CCCCFF"
 CONFIRMED = "#1F5FBF"
@@ -26,6 +28,9 @@ LEFT = 120
 TITLE_H = 46
 STAGE_H = 40
 BASE_LANE = 128
+FRAME_H = 28
+FRAME_COLOR = "#2E7D6B"
+SUB_FILL = "#F4FBF8"
 
 
 @dataclass
@@ -125,12 +130,19 @@ def build_layout(d: dict) -> Layout:
     groups = {g["id"]: dict(g, members=[m for m in g["members"] if m in acts]) for g in d["groups"]}
     groups = {k: g for k, g in groups.items() if g["members"]}
     member_of = {m: gid for gid, g in groups.items() for m in g["members"]}
+    frames = {pid: [c for c in cs if c not in member_of] for pid, cs in children_of(d).items() if pid not in member_of}
+    frames = {pid: cs for pid, cs in frames.items() if cs}
+    for pid, cs in frames.items():
+        groups[pid] = {"id": pid, "name": acts[pid]["name"], "mode": acts[pid].get("sub_mode", "sequence"),
+                       "members": cs, "frame": True}
+        for c in cs:
+            member_of[c] = pid
     rels = [r for r in d["relations"] if (r["from"] in acts or r["from"] in groups) and (r["to"] in acts or r["to"] in groups)]
 
     def top(n: str) -> str:
         return member_of.get(n, n)
 
-    nodes = [a for a in acts if a not in member_of] + list(groups)
+    nodes = [a for a in acts if a not in member_of and a not in frames] + list(groups)
     forward = [(top(r["from"]), top(r["to"])) for r in rels
                if r["type"] not in ("rework", "monitor") and top(r["from"]) != top(r["to"])]
     rank = _ranks(nodes, forward)
@@ -147,7 +159,7 @@ def build_layout(d: dict) -> Layout:
         preds[b].append(a)
 
     def own_stage(n: str):
-        a = acts[groups[n]["members"][0]] if n in groups else acts[n]
+        a = acts[groups[n]["members"][0]] if n in groups and n not in frames else acts[n]
         return stage_index.get(a["stage"])
 
     stage_of: dict[str, int] = {}
@@ -166,7 +178,7 @@ def build_layout(d: dict) -> Layout:
     lane_names = {r["id"]: r["name"] for r in d["roles"]}
 
     def own_lane(n: str):
-        a = acts[groups[n]["members"][0]] if n in groups else acts[n]
+        a = acts[groups[n]["members"][0]] if n in groups and n not in frames else acts[n]
         return a["role"] if a["role"] in lane_names else None
 
     lane_of: dict[str, str] = {}
@@ -192,6 +204,8 @@ def build_layout(d: dict) -> Layout:
             lane_of[aid] = "_none"
 
     def node_lanes(n: str) -> list[str]:
+        if n in frames:
+            return [lane_of[n]] + [lane_of[m] for m in frames[n]]
         return [lane_of[m] for m in groups[n]["members"]] if n in groups else [lane_of[n]]
 
     # 列：先按阶段，再按拓扑层级
@@ -221,7 +235,12 @@ def build_layout(d: dict) -> Layout:
 
     # 同一组内同一泳道有多个成员时，组占多列
     span = {}
+    inner: dict[str, int] = {}
     for gid, g in groups.items():
+        if gid in frames:
+            inner.update(_frame_columns(frames[gid], g["mode"], rels, lane_of))
+            span[gid] = max(inner[c] for c in frames[gid]) + 1
+            continue
         per = defaultdict(int)
         for m in g["members"]:
             per[lane_of[m]] += 1
@@ -237,8 +256,14 @@ def build_layout(d: dict) -> Layout:
     # 回退和跨度大的升级关系用连接符表示
     rework_targets: dict[str, str] = {}
     connector_rels = []
+    def internal(r: dict) -> bool:
+        f = top(r["from"])
+        return f in frames and f == top(r["to"])
+
     for r in rels:
         f, t = top(r["from"]), top(r["to"])
+        if internal(r):
+            continue
         far = abs(col_of[t] - col_of[f]) > 3 or col_of[t] <= col_of[f]
         if r["type"] == "rework" or (r["type"] == "escalate" and far) or (col_of[t] <= col_of[f] and r["type"] != "monitor"):
             connector_rels.append(r)
@@ -256,19 +281,28 @@ def build_layout(d: dict) -> Layout:
 
     extra = defaultdict(float)
     for r in connector_rels:
-        f = r["from"] if r["from"] in acts else groups[r["from"]]["members"][-1]
-        extra[lane_of[f]] = 80
+        extra[max(node_lanes(r["from"]), key=lanes.index)] = 80
     head = defaultdict(float)
     for t in rework_targets:
-        a = t if t in acts else min(groups[t]["members"], key=lambda m: lanes.index(lane_of[m]))
-        head[lane_of[a]] = 40
-    for g in groups.values():
-        last = max(g["members"], key=lambda m: lanes.index(lane_of[m]))
-        extra[lane_of[last]] += 18
+        first = min(node_lanes(t), key=lanes.index)
+        head[first] = 40
+    frame_head = defaultdict(float)
+    frame_foot = defaultdict(float)
+    for gid, g in groups.items():
+        ls = node_lanes(gid)
+        last = max(ls, key=lanes.index)
+        if gid in frames:
+            frame_head[min(ls, key=lanes.index)] = FRAME_H + 4
+            foot = 8 + (DOC_H + 8 if acts[gid]["deliverables"] else 0)
+            frame_foot[last] = max(frame_foot[last], foot)
+        else:
+            extra[last] += 18
+    for l, h in frame_head.items():
+        head[l] += h
     lane_h = {}
     for l in lanes:
-        hs = [node_h(acts[a]) for a in acts if lane_of[a] == l]
-        lane_h[l] = max(BASE_LANE, (max(hs) if hs else 0) + 24) + extra[l] + head[l]
+        hs = [node_h(acts[a]) for a in acts if lane_of[a] == l and a not in frames]
+        lane_h[l] = max(BASE_LANE, (max(hs) if hs else 0) + 24) + extra[l] + head[l] + frame_foot[l]
     lane_y = {}
     y = TITLE_H + STAGE_H
     for l in lanes:
@@ -311,6 +345,8 @@ def build_layout(d: dict) -> Layout:
         a = acts[aid]
         y = lane_y[lane_of[aid]] + 12 + head[lane_of[aid]]
         name = a["name"]["text"] + (" *" if a["name"]["status"] == "inference" else "")
+        if a.get("subprocess"):
+            name += f"\n（子流程 {a['subprocess']}）"
         st = a["name"]["status"]
         dst = a["description"]["status"] if a["description"]["text"] else st
         stroke, width = "#000000", 1.2
@@ -325,11 +361,18 @@ def build_layout(d: dict) -> Layout:
             sh = Shape(f"n_{aid}", "ellipse", x + 15, y, BW - 30, BH, name, fill="#C5D9F1", ref=aid)
         elif k == "external":
             sh = Shape(f"n_{aid}", "ellipse", x, y, BW, BH, name, dash=True, width=1.5, ref=aid)
+        elif member_of.get(aid) in frames:
+            sh = Shape(f"n_{aid}", "round", x, y, BW, BH, name, header=aid, fill=SUB_FILL,
+                       stroke=stroke if width > 1.2 else FRAME_COLOR, width=width, ref=aid)
         else:
-            sh = Shape(f"n_{aid}", "rect", x, y, BW, BH, name, header=aid, stroke=stroke, width=width, ref=aid)
+            sh = Shape(f"n_{aid}", "rect", x, y, BW, BH, name, header=aid, stroke=stroke, width=width, ref=aid,
+                       fill="#EDE7F6" if a.get("subprocess") else "#FFFFFF")
         pos[aid] = sh
         S(sh)
-        docs = a["deliverables"]
+        place_docs(aid, x, y + sh.h + 6)
+
+    def place_docs(aid: str, x: float, y: float) -> None:
+        docs = acts[aid]["deliverables"]
         if docs:
             shown = docs[:2]
             labels = [o["text"] + (f"（{o['condition']}）" if o.get("condition") else "") for o in shown]
@@ -339,12 +382,30 @@ def build_layout(d: dict) -> Layout:
             w = BW + 10 if n == 1 else 88
             dx = x + (BW - (w * n + 4 * (n - 1))) / 2
             for i, lab in enumerate(labels):
-                S(Shape(f"d_{aid}_{i}", "document", dx + i * (w + 4), y + sh.h + 6, w, DOC_H, lab,
+                S(Shape(f"d_{aid}_{i}", "document", dx + i * (w + 4), y, w, DOC_H, lab,
                         fill="#FFFF00", size=11, ref=f"{aid}.deliverables"))
 
     for gid, g in groups.items():
         c = col_of[gid]
         gx = col_x[c]
+        if gid in frames:
+            ls = node_lanes(gid)
+            first, last = min(ls, key=lanes.index), max(ls, key=lanes.index)
+            y0 = lane_y[first] + head[first] - frame_head[first] + 4
+            y1 = lane_y[last] + lane_h[last] - extra[last] - 4
+            w = BW + (span[gid] - 1) * COL_W + 40
+            a = acts[gid]
+            name = a["name"]["text"] + (" *" if a["name"]["status"] == "inference" else "")
+            st = {a["name"]["status"], a["description"]["status"] if a["description"]["text"] else ""}
+            stroke = CONFIRMED if "confirmed" in st else "#C0392B" if "conflict" in st else FRAME_COLOR
+            box = Shape(f"n_{gid}", "frame", gx - 20, y0, w, y1 - y0, name, header=gid, fill=None,
+                        stroke=stroke, width=2, size=13, bold=True, ref=gid)
+            pos[gid] = box
+            S(box)
+            for m in frames[gid]:
+                place(m, gx + inner[m] * COL_W)
+            place_docs(gid, gx, y1 - DOC_H - 6)
+            continue
         ls = [lane_of[m] for m in g["members"]]
         y0 = min(lane_y[l] + head[l] for l in ls) + 3
         y1 = max(lane_y[l] + lane_h[l] for l in ls) - 3
@@ -360,7 +421,7 @@ def build_layout(d: dict) -> Layout:
             place(m, gx + used[l] * COL_W)
             used[l] += 1
     for n in nodes:
-        if n in acts:
+        if n not in groups:
             place(n, col_x[col_of[n]])
 
     # 连线
@@ -370,6 +431,8 @@ def build_layout(d: dict) -> Layout:
         return EDGE_STYLES.get(r["status"], EDGE_STYLES["fact"])
 
     def anchor_y(sh: Shape, other: Shape) -> float:
+        if sh.ref in frames:
+            return min(max(other.cy, sh.y + FRAME_H + 20), sh.y + sh.h - 20)
         if sh.ref in groups:
             return min(max(other.cy, sh.y + 30), sh.y + sh.h - 30)
         return sh.cy
@@ -382,7 +445,17 @@ def build_layout(d: dict) -> Layout:
         s, t = pos[r["from"]], pos[r["to"]]
         color, dash = style(r)
         sy, ty = anchor_y(s, t), anchor_y(t, s)
-        if t.x > s.x + s.w:
+        if internal(r) and (s.ref in frames or t.ref in frames):
+            # 父活动与其子活动之间的关系，连到父活动框的边
+            box, kid = (s, t) if s.ref in frames else (t, s)
+            if s is box:
+                pts = [(box.x, kid.cy), (kid.x, kid.cy)]
+            else:
+                pts = [(kid.x + kid.w, kid.cy), (box.x + box.w, kid.cy)]
+        elif internal(r) and t.x <= s.x + s.w and abs(s.x - t.x) > 1:
+            low = max(s.y + s.h, t.y + t.h) + 8
+            pts = [(s.cx, s.y + s.h), (s.cx, low), (t.cx, low), (t.cx, t.y + t.h)]
+        elif t.x > s.x + s.w:
             k = out_count[r["to"]]
             out_count[r["to"]] += 1
             mx = t.x - 22 - (k % 3) * 8
@@ -410,7 +483,7 @@ def build_layout(d: dict) -> Layout:
         t = top(r["to"])
         i = per_src[r["from"]]
         per_src[r["from"]] += 1
-        a = acts.get(r["from"])
+        a = acts.get(r["from"]) if r["from"] not in frames else None
         base = s.y + (node_h(a) if a else s.h) + 14
         cx = s.x + 10 + i * 80
         cid = f"cout_{r['id']}"
@@ -424,6 +497,28 @@ def build_layout(d: dict) -> Layout:
 
     _legend(L, d, bottom)
     return L
+
+
+def _frame_columns(kids: list[str], mode: str, rels: list[dict], lane_of: dict[str, str]) -> dict[str, int]:
+    """安排父活动内部子活动所在的列。"""
+    inside = set(kids)
+    edges = [(r["from"], r["to"]) for r in rels
+             if r["from"] in inside and r["to"] in inside and r["type"] not in ("rework", "monitor")]
+    if edges:
+        rank = _ranks(kids, edges)
+    elif mode == "parallel":
+        rank = {k: 0 for k in kids}
+    else:
+        rank = {k: i for i, k in enumerate(kids)}
+    used: set[tuple[int, str]] = set()
+    out: dict[str, int] = {}
+    for k in sorted(kids, key=lambda k: (rank[k], kids.index(k))):
+        c = max([rank[k]] + [out[a] + 1 for a, b in edges if b == k and a in out])
+        while (c, lane_of[k]) in used:
+            c += 1
+        used.add((c, lane_of[k]))
+        out[k] = c
+    return out
 
 
 def _hits(a, b, o: Shape) -> bool:
@@ -488,8 +583,9 @@ def _legend(L: Layout, d: dict, bottom: float) -> None:
         L.edges.append(Edge(f"lge{i}", a, b, [(x, y + 33), (x + 45, y + 33)], "", color, dash))
         S(Shape(f"lgt{i}", "text", x + 44, y + 24, 80, 20, lab, fill=None, stroke=None, size=12, align="left"))
         x += 125
+    sub = "带标题栏的外框表示父活动，框内圆角框表示子活动。" if children_of(d) else ""
     S(Shape("lg_txt", "text", 80, y + 66, width - 100, 20,
-            "名称后带 * 表示推断。蓝色边框表示人工确认，红色边框表示冲突。灰色点线表示跟踪。",
+            "名称后带 * 表示推断。蓝色边框表示人工确认，红色边框表示冲突。灰色点线表示跟踪。" + sub,
             fill=None, stroke=None, size=12, align="left"))
     files = "；".join(s["file"] for s in d["sources"])
     if len(files) > 120:

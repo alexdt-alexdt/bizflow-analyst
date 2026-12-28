@@ -9,6 +9,7 @@ import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 import httpx
 
@@ -38,6 +39,9 @@ class LLMConfig:
     vision: bool = True
     timeout: float = 300.0
     max_tokens: int | None = None
+    reasoning_effort: str | None = None
+    fast_model: str | None = None
+    concurrency: int = 4
 
     @classmethod
     def from_env(cls) -> "LLMConfig":
@@ -58,6 +62,9 @@ class LLMConfig:
             vision=os.environ.get("BIZFLOW_VISION", "1") not in ("0", "false", "no"),
             timeout=float(os.environ.get("BIZFLOW_TIMEOUT", "300")),
             max_tokens=int(mt) if mt else None,
+            reasoning_effort=os.environ.get("BIZFLOW_REASONING_EFFORT") or None,
+            fast_model=os.environ.get("BIZFLOW_FAST_MODEL") or None,
+            concurrency=max(1, int(os.environ.get("BIZFLOW_CONCURRENCY") or 4)),
         )
 
 
@@ -88,13 +95,24 @@ class LLMClient:
         self.config = config
         self.http = httpx.Client(timeout=config.timeout, transport=transport)
         self.json_mode = True
+        self.log: Callable[[str], None] | None = None
 
-    def chat(self, messages: list[dict], *, json_output: bool = False, vision: bool = False) -> str:
+    def _note(self, msg: str) -> None:
+        if self.log:
+            self.log(msg)
+
+    def chat(self, messages: list[dict], *, json_output: bool = False, vision: bool = False,
+             fast: bool = False) -> str:
+        model = self.config.vision_model if vision else self.config.model
+        if fast and self.config.fast_model:
+            model = self.config.fast_model
         body: dict = {
-            "model": self.config.vision_model if vision else self.config.model,
+            "model": model,
             "messages": messages,
             "temperature": 0.2,
         }
+        if self.config.reasoning_effort:
+            body["reasoning_effort"] = self.config.reasoning_effort
         if self.config.max_tokens:
             body["max_tokens"] = self.config.max_tokens
         if json_output and self.json_mode:
@@ -107,7 +125,11 @@ class LLMClient:
                 resp = self.http.post(url, json=body, headers=headers)
             except httpx.HTTPError as exc:
                 last = str(exc)
+                self._note(f"请求失败（{exc}），第 {attempt + 1} 次重试")
                 time.sleep(2 ** attempt)
+                continue
+            if resp.status_code == 400 and "reasoning_effort" in body and "reasoning" in resp.text:
+                body.pop("reasoning_effort")
                 continue
             if resp.status_code == 400 and "response_format" in body and "response_format" in resp.text:
                 self.json_mode = False
@@ -118,6 +140,7 @@ class LLMClient:
                 continue
             if resp.status_code in (408, 429) or resp.status_code >= 500:
                 last = f"HTTP {resp.status_code}: {resp.text[:300]}"
+                self._note(f"接口返回 HTTP {resp.status_code}，第 {attempt + 1} 次重试")
                 time.sleep(2 ** attempt)
                 continue
             if resp.status_code >= 400:
@@ -135,11 +158,15 @@ class LLMClient:
             return content or ""
         raise LLMError(f"调用大模型失败：{last}")
 
-    def chat_json(self, messages: list[dict]) -> dict:
-        text = self.chat(messages, json_output=True)
+    def chat_json(self, messages: list[dict], *, fast: bool = False) -> dict:
+        started = time.monotonic()
+        text = self.chat(messages, json_output=True, fast=fast)
         try:
-            return parse_json(text)
+            res = parse_json(text)
         except LLMError:
+            self._note("模型返回的 JSON 无效，正在重试")
             retry = messages + [{"role": "assistant", "content": text},
                                 {"role": "user", "content": "上面的输出不是合法 JSON。请只输出一个合法的 JSON 对象。"}]
-            return parse_json(self.chat(retry, json_output=True))
+            res = parse_json(self.chat(retry, json_output=True, fast=fast))
+        self._note(f"  模型响应用时 {time.monotonic() - started:.0f} 秒")
+        return res

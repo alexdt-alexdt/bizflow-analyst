@@ -15,7 +15,7 @@ def test_analyze_and_revise(tmp_path, fake_llm, capsys):
     make_pdf(src / FILE)
     out = tmp_path / "out"
 
-    assert main(["analyze", str(src), "-o", str(out)]) == 0
+    assert main(["analyze", str(src), "-o", str(out), "--quick"]) == 0
     for name in FILES.values():
         assert (out / name).stat().st_size > 0
     req = fake_llm.requests[0]
@@ -60,7 +60,7 @@ def test_repair_round(tmp_path, fake_llm):
     broken["relations"][0]["to"] = "missing-node"
     fake_llm.responses += [broken, sample()]
     out = tmp_path / "out"
-    assert main(["analyze", str(src), "-o", str(out)]) == 0
+    assert main(["analyze", str(src), "-o", str(out), "--quick"]) == 0
     assert len(fake_llm.requests) == 2
     assert main(["check", str(out)]) == 0
 
@@ -70,7 +70,7 @@ def test_consistency_detects_tampering(tmp_path, fake_llm):
     src.mkdir()
     make_pdf(src / FILE)
     out = tmp_path / "out"
-    main(["analyze", str(src), "-o", str(out)])
+    main(["analyze", str(src), "-o", str(out), "--quick"])
     d = load_definition(out)
     xml = (out / FILES["drawio"]).read_text(encoding="utf-8").replace("提交采购申请", "别的名称")
     rep = Report()

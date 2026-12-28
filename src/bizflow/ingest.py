@@ -82,6 +82,14 @@ def _png(data: bytes) -> bytes:
         return buf.getvalue()
 
 
+def _embedded(data: bytes) -> bytes | None:
+    """内嵌图片过小时视为图标或装饰，跳过识别。"""
+    with Image.open(io.BytesIO(data)) as im:
+        if min(im.size) < 120 or im.size[0] * im.size[1] < 40000:
+            return None
+    return _png(data)
+
+
 def _rows_to_text(rows) -> str:
     lines = []
     for row in rows:
@@ -149,7 +157,9 @@ def read_docx(path: Path, name: str) -> Document:
     for i, rel in enumerate(d.part.rels.values(), 1):
         if "image" in rel.reltype and not rel.is_external:
             try:
-                doc.pictures.append(Picture(name, f"内嵌图片{i}", _png(rel.target_part.blob), "Word 内嵌图片"))
+                png = _embedded(rel.target_part.blob)
+                if png:
+                    doc.pictures.append(Picture(name, f"内嵌图片{i}", png, "Word 内嵌图片"))
             except OSError:
                 pass
     return doc
@@ -185,7 +195,9 @@ def read_pptx(path: Path, name: str) -> Document:
         for sh in slide.shapes:
             if sh.shape_type == 13:
                 try:
-                    doc.pictures.append(Picture(name, loc, _png(sh.image.blob), "PPT 内嵌图片"))
+                    png = _embedded(sh.image.blob)
+                    if png:
+                        doc.pictures.append(Picture(name, loc, png, "PPT 内嵌图片"))
                 except OSError:
                     pass
     return doc

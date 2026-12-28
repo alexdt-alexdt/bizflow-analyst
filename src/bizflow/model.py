@@ -6,7 +6,7 @@ import copy
 import re
 from typing import Any, Iterator
 
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "2.0"
 
 STATUSES = {
     "fact": "事实",
@@ -125,7 +125,11 @@ def normalize(raw: dict) -> dict:
     proc["outputs"] = to_claims(p.get("outputs"))
     split = p.get("split_suggestion")
     proc["split_suggestion"] = to_claim(split) if split and to_claim(split)["text"] else None
+    proc["overview"] = to_claim(p.get("overview"))
+    proc["terms"] = [{"name": str(t.get("name") or "").strip(), "definition": to_claim(t.get("definition"))}
+                     for t in _list(p.get("terms")) if isinstance(t, dict) and t.get("name")]
     out["process"] = proc
+    out["understanding"] = normalize_understanding(d.get("understanding"))
 
     roles = []
     for i, r in enumerate(_list(d.get("roles")), 1):
@@ -145,12 +149,27 @@ def normalize(raw: dict) -> dict:
             "inputs": to_claims(s.get("inputs")),
             "outputs": to_claims(s.get("outputs")),
             "exit_criteria": to_claims(s.get("exit_criteria")),
+            "deliverables": to_claims(s.get("deliverables")),
         })
     out["stages"] = stages
     stage_by_name = {s["name"]["text"]: s["id"] for s in stages}
 
-    acts = []
+    flat = []
     for i, a in enumerate(_list(d.get("activities")), 1):
+        if not isinstance(a, dict):
+            continue
+        aid = _id(a.get("id"), f"A{i:02d}")
+        a["id"] = aid
+        flat.append(a)
+        for j, sub in enumerate(_list(a.get("sub_activities") or a.get("children")), 1):
+            if isinstance(sub, str):
+                sub = {"name": sub}
+            if isinstance(sub, dict):
+                sub = dict(sub, parent=aid, id=_id(sub.get("id"), f"{aid}.{j}"))
+                flat.append(sub)
+
+    acts = []
+    for i, a in enumerate(flat, 1):
         kind = str(a.get("kind") or "task").lower()
         role = a.get("role")
         role = role_by_name.get(role, role) if role else None
@@ -166,7 +185,19 @@ def normalize(raw: dict) -> dict:
             "inputs": to_claims(a.get("inputs")),
             "outputs": to_claims(a.get("outputs")),
             "deliverables": to_claims(a.get("deliverables")),
+            "parent": str(a["parent"]) if a.get("parent") not in (None, "") else None,
+            "sub_mode": "parallel" if a.get("sub_mode") == "parallel" else "sequence",
+            "subprocess": str(a["subprocess"]) if a.get("subprocess") else None,
         })
+    by_id = {a["id"]: a for a in acts}
+    by_name = {a["name"]["text"]: a["id"] for a in acts if not a["parent"]}
+    for a in acts:
+        if a["parent"]:
+            a["parent"] = a["parent"] if a["parent"] in by_id else by_name.get(a["parent"], a["parent"])
+            par = by_id.get(a["parent"])
+            if par and par is not a:
+                a["stage"] = a["stage"] or par["stage"]
+                a["role"] = a["role"] or par["role"]
     out["activities"] = acts
 
     groups = []
@@ -229,7 +260,134 @@ def normalize(raw: dict) -> dict:
             "current": str(q.get("current") or ""),
         })
     out["questions"] = qs
+    out["coverage"] = normalize_coverage(d.get("coverage"))
+    out["suggestions"] = normalize_suggestions(d.get("suggestions"))
+    out["subprocesses"] = []
+    for i, sp in enumerate(_list(d.get("subprocesses")), 1):
+        if isinstance(sp, dict) and isinstance(sp.get("definition"), dict):
+            sub = normalize(dict(sp["definition"], subprocesses=[], templates=[]))
+            out["subprocesses"].append({"id": _id(sp.get("id"), f"SP{i}"), "owner": str(sp.get("owner") or ""),
+                                        "definition": sub})
+    out["templates"] = [normalize_template(t, i) for i, t in enumerate(_list(d.get("templates")), 1)
+                        if isinstance(t, dict) and t.get("name")]
     return out
+
+
+SUGGESTION_KINDS = {"question": "疑问", "gap": "缺失", "conflict": "冲突", "improve": "改进建议"}
+
+
+def normalize_suggestions(value: Any) -> list[dict]:
+    out = []
+    for i, s in enumerate(_list(value), 1):
+        if isinstance(s, str):
+            s = {"text": s}
+        if not isinstance(s, dict) or not str(s.get("text") or "").strip():
+            continue
+        kind = s.get("kind") if s.get("kind") in SUGGESTION_KINDS else "improve"
+        state = s.get("state") if s.get("state") in ("open", "accepted", "rejected") else "open"
+        out.append({"id": _id(s.get("id"), f"A{i:02d}"), "kind": kind, "text": str(s["text"]).strip(),
+                    "reason": str(s.get("reason") or ""), "sources": sources(s.get("sources")),
+                    "state": state, "response": str(s.get("response") or "")})
+    return out
+
+
+TEMPLATE_FORMATS = ("xlsx", "docx", "md")
+
+
+def normalize_template(t: dict, i: int = 1) -> dict:
+    sections = []
+    for sec in _list(t.get("sections")):
+        if not isinstance(sec, dict):
+            continue
+        fields = []
+        for f in _list(sec.get("fields")):
+            if isinstance(f, str):
+                f = {"name": f}
+            if isinstance(f, dict) and f.get("name"):
+                fields.append({"name": str(f["name"]), "type": str(f.get("type") or "文本"),
+                               "required": bool(f.get("required")),
+                               "options": [str(o) for o in _list(f.get("options"))],
+                               "note": str(f.get("note") or "")})
+        columns = [str(c.get("name") if isinstance(c, dict) else c) for c in _list(sec.get("columns"))]
+        rows = [[str(x) for x in row] for row in _list(sec.get("rows")) if isinstance(row, list)]
+        sections.append({"title": str(sec.get("title") or ""), "fields": fields, "columns": columns, "rows": rows})
+    return {
+        "id": _id(t.get("id"), f"T{i:02d}"),
+        "name": str(t["name"]).strip(),
+        "kind": str(t.get("kind") or "表单"),
+        "format": t.get("format") if t.get("format") in TEMPLATE_FORMATS else "xlsx",
+        "purpose": str(t.get("purpose") or ""),
+        "activities": [str(x) for x in _list(t.get("activities"))],
+        "owner": str(t.get("owner") or ""),
+        "receiver": str(t.get("receiver") or ""),
+        "based_on": str(t.get("based_on") or ""),
+        "changes": [str(x) for x in _list(t.get("changes"))],
+        "sections": sections,
+        "file": str(t.get("file") or ""),
+    }
+
+
+UNDERSTANDING_FIELDS = {
+    "object": "业务对象",
+    "essence": "业务本质",
+    "value": "业务价值",
+    "boundary": "业务边界",
+}
+UNDERSTANDING_LISTS = {
+    "participants": "参与方",
+    "decisions": "关键决策",
+    "lifecycle": "状态变化",
+    "terms": "关键术语",
+    "materials": "资料关系",
+}
+
+
+def normalize_understanding(u: Any) -> dict | None:
+    if not isinstance(u, dict) or not u:
+        return None
+    out: dict[str, Any] = {"summary": str(u.get("summary") or "").strip()}
+    for k in UNDERSTANDING_FIELDS:
+        out[k] = to_claim(u.get(k))
+    for k in UNDERSTANDING_LISTS:
+        out[k] = to_claims(u.get(k))
+    return out
+
+
+def normalize_coverage(c: Any) -> dict | None:
+    if not isinstance(c, dict):
+        return None
+    items = []
+    for i, it in enumerate(_list(c.get("omissions")), 1):
+        if not isinstance(it, dict):
+            continue
+        content = to_claim(it.get("content"))
+        if not content["text"]:
+            continue
+        items.append({
+            "id": _id(it.get("id"), f"M{i:02d}"),
+            "content": content,
+            "stage": str(it["stage"]) if it.get("stage") else None,
+            "suggestion": str(it.get("suggestion") or ""),
+            "resolved": bool(it.get("resolved")),
+        })
+    return {"checked": int(c.get("checked") or 0), "omissions": items,
+            "uncited": sources(c.get("uncited"))}
+
+
+def children_of(d: dict) -> dict[str, list[str]]:
+    """父活动编号到子活动编号的映射。只认一层有效的父子关系。"""
+    by_id = {a["id"]: a for a in d["activities"]}
+    out: dict[str, list[str]] = {}
+    for a in d["activities"]:
+        pid = a.get("parent")
+        par = by_id.get(pid) if pid else None
+        if par is not None and par is not a and not par.get("parent"):
+            out.setdefault(pid, []).append(a["id"])
+    return out
+
+
+def parent_map(d: dict) -> dict[str, str]:
+    return {c: p for p, cs in children_of(d).items() for c in cs}
 
 
 def limit_questions(d: dict, limit: int = MAX_QUESTIONS) -> None:
@@ -248,10 +406,14 @@ def ensure_terminals(d: dict) -> None:
     if not acts:
         return
     member_of = {m: g["id"] for g in d["groups"] for m in g["members"]}
-    nodes = [a["id"] for a in acts if a["id"] not in member_of] + [g["id"] for g in d["groups"]]
-    flow = [r for r in d["relations"] if r["type"] not in ("rework", "monitor", "call")]
-    incoming = {member_of.get(r["to"], r["to"]) for r in flow}
-    outgoing = {member_of.get(r["from"], r["from"]) for r in flow}
+    parents = parent_map(d)
+    owner = dict(member_of)
+    owner.update({c: member_of.get(p, p) for c, p in parents.items()})
+    nodes = [a["id"] for a in acts if a["id"] not in owner] + [g["id"] for g in d["groups"]]
+    flow = [r for r in d["relations"] if r["type"] not in ("rework", "monitor", "call")
+            and owner.get(r["from"], r["from"]) != owner.get(r["to"], r["to"])]
+    incoming = {owner.get(r["to"], r["to"]) for r in flow}
+    outgoing = {owner.get(r["from"], r["from"]) for r in flow}
     by_id = {a["id"]: a for a in acts}
     ids = set(by_id) | {g["id"] for g in d["groups"]}
 
@@ -261,7 +423,8 @@ def ensure_terminals(d: dict) -> None:
         ids.add(nid)
         name = copy.deepcopy(src) if src["text"] else claim("开始" if kind == "start" else "结束", "inference")
         acts.append({"id": nid, "name": name, "kind": kind, "stage": None, "role": None,
-                     "description": claim("", "missing"), "inputs": [], "outputs": [], "deliverables": []})
+                     "description": claim("", "missing"), "inputs": [], "outputs": [], "deliverables": [],
+                     "parent": None, "sub_mode": "sequence", "subprocess": None})
         for t in targets:
             f, to = (nid, t) if kind == "start" else (t, nid)
             d["relations"].append({"id": f"F{len(d['relations']) + 1:02d}x", "from": f, "to": to, "type": "sequence",
@@ -291,14 +454,31 @@ def iter_claims(d: dict) -> Iterator[tuple[str, dict]]:
             yield f"process.{k}[{i}]", c
     if p.get("split_suggestion"):
         yield "process.split_suggestion", p["split_suggestion"]
+    if (p.get("overview") or {}).get("text"):
+        yield "process.overview", p["overview"]
+    for i, t in enumerate(p.get("terms") or []):
+        if t["definition"]["text"]:
+            yield f"process.terms[{i}]", t["definition"]
+    u = d.get("understanding")
+    if u:
+        for k in UNDERSTANDING_FIELDS:
+            if u[k]["text"]:
+                yield f"understanding.{k}", u[k]
+        for k in UNDERSTANDING_LISTS:
+            for i, c in enumerate(u[k]):
+                yield f"understanding.{k}[{i}]", c
+    cov = d.get("coverage")
+    if cov:
+        for it in cov["omissions"]:
+            yield f"coverage.{it['id']}", it["content"]
     for r in d["roles"]:
         for i, c in enumerate(r["responsibilities"]):
             yield f"roles.{r['id']}.responsibilities[{i}]", c
     for s in d["stages"]:
         yield f"stages.{s['id']}.name", s["name"]
         yield f"stages.{s['id']}.goal", s["goal"]
-        for k in ("inputs", "outputs", "exit_criteria"):
-            for i, c in enumerate(s[k]):
+        for k in ("inputs", "outputs", "exit_criteria", "deliverables"):
+            for i, c in enumerate(s.get(k) or []):
                 yield f"stages.{s['id']}.{k}[{i}]", c
     for a in d["activities"]:
         yield f"activities.{a['id']}.name", a["name"]
