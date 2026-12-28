@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from .layout import Edge, Layout, Shape
+from .layout import FRAME_H, Edge, Layout, Shape
 
 FONT_CANDIDATES = [
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
@@ -106,7 +106,15 @@ def _shape(dr, s: Shape, k: float):
     x, y, w, h = s.x * k, s.y * k, s.w * k, s.h * k
     lw = max(1, round(s.width * k))
     box = (x, y, w, h)
-    if s.kind in ("rect", "round"):
+    if s.kind == "frame":
+        fh = FRAME_H * k
+        dr.rounded_rectangle([x, y, x + w, y + h], radius=6 * k, outline=s.stroke, width=lw)
+        dr.rectangle([x, y, x + w, y + fh], fill=s.stroke)
+        _text(dr, f"{s.header} {s.text}", (x, y, w, fh), s.size, "#FFFFFF", "left", True, k)
+        return
+    if s.kind == "round":
+        dr.rounded_rectangle([x, y, x + w, y + h], radius=8 * k, fill=s.fill, outline=s.stroke, width=lw)
+    elif s.kind == "rect":
         _poly(dr, [(x, y), (x + w, y), (x + w, y + h), (x, y + h)], s.fill, s.stroke, lw, s.dash, k)
     elif s.kind == "diamond":
         _poly(dr, [(x + w / 2, y), (x + w, y + h / 2), (x + w / 2, y + h), (x, y + h / 2)], s.fill, s.stroke, lw, s.dash, k)
@@ -123,7 +131,7 @@ def _shape(dr, s: Shape, k: float):
     elif s.kind == "connector":
         _poly(dr, [(x, y), (x + w, y), (x + w, y + h * 0.7), (x + w / 2, y + h), (x, y + h * 0.7)], s.fill, s.stroke, lw, s.dash, k)
         box = (x, y, w, h * 0.8)
-    if s.header and s.kind == "rect":
+    if s.header and s.kind in ("rect", "round"):
         hh = 20 * k
         _text(dr, s.header, (x, y + 1 * k, w, hh), s.size, s.color, "center", True, k)
         dr.line([(x, y + hh + 2 * k), (x + w, y + hh + 2 * k)], fill=s.stroke or "#000000", width=max(1, round(k)))

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from .model import iter_claims
+from .model import children_of, iter_claims, parent_map
 
 CRITERIA = {
     "correctness": "正确性",
@@ -44,6 +44,8 @@ class Report:
 
 def graph(d: dict):
     member_of = {m: g["id"] for g in d["groups"] for m in g["members"]}
+    for c, p in parent_map(d).items():
+        member_of[c] = member_of.get(p, p)
     succ: dict[str, set[str]] = defaultdict(set)
     for r in d["relations"]:
         succ[r["from"]].add(r["to"])
@@ -55,6 +57,7 @@ def replay(d: dict, case: dict) -> dict:
     member_of, succ = graph(d)
     groups = {g["id"]: g for g in d["groups"]}
     known = {a["id"] for a in d["activities"]} | set(groups)
+    kids = children_of(d)
 
     def aliases(n: str) -> set[str]:
         s = {n}
@@ -62,6 +65,8 @@ def replay(d: dict, case: dict) -> dict:
             s.add(member_of[n])
         if n in groups:
             s.update(groups[n]["members"])
+        for x in list(s):
+            s.update(kids.get(x, []))
         return s
 
     problems = []
@@ -74,7 +79,7 @@ def replay(d: dict, case: dict) -> dict:
     for a, b in zip(path, path[1:]):
         if a not in known or b not in known:
             continue
-        if a in member_of and member_of.get(a) == member_of.get(b):
+        if member_of.get(a, a) == member_of.get(b, b) and a != b:
             continue
         targets = aliases(b)
         if not any(succ[x] & targets for x in aliases(a)):
@@ -128,6 +133,12 @@ def validate(d: dict, known_sources: dict[str, set[str]] | None = None) -> Repor
     if not any(a["deliverables"] for a in acts):
         rep.add("completeness", "warning", "没有记录任何交付件")
 
+    cov = d.get("coverage")
+    if cov:
+        for it in cov["omissions"]:
+            if not it.get("resolved"):
+                rep.add("completeness", "warning", f"资料中的业务事项可能遗漏（{it['id']}）：{it['content']['text']}")
+
     # 逻辑性
     for ids, label in ((act_ids + grp_ids, "节点"), ([r["id"] for r in d["roles"]], "角色"),
                        ([s["id"] for s in d["stages"]], "阶段"), ([r["id"] for r in d["relations"]], "关系")):
@@ -152,6 +163,17 @@ def validate(d: dict, known_sources: dict[str, set[str]] | None = None) -> Repor
     for m, n in member_count.items():
         if n > 1:
             rep.add("logic", "error", f"活动 {m} 同时属于多个活动组")
+    for a in acts:
+        pid = a.get("parent")
+        if not pid:
+            continue
+        par = next((x for x in acts if x["id"] == pid), None)
+        if par is None or par is a:
+            rep.add("logic", "error", f"子活动 {a['id']} 引用了不存在的父活动 {pid}")
+        elif par.get("parent"):
+            rep.add("logic", "error", f"子活动 {a['id']} 嵌套过深，目前只支持一层子活动")
+        elif a["id"] in member_count or pid in member_count:
+            rep.add("logic", "error", f"父子活动 {pid}/{a['id']} 不能同时放进活动组")
     member_of, _ = graph(d)
     out_edges: dict[str, list[dict]] = defaultdict(list)
     in_edges: dict[str, list[dict]] = defaultdict(list)
@@ -163,8 +185,10 @@ def validate(d: dict, known_sources: dict[str, set[str]] | None = None) -> Repor
         if r["from"] == r["to"]:
             rep.add("logic", "error", f"关系 {r['id']} 指向自身")
             continue
-        out_edges[member_of.get(r["from"], r["from"])].append(r)
-        in_edges[member_of.get(r["to"], r["to"])].append(r)
+        f, t = member_of.get(r["from"], r["from"]), member_of.get(r["to"], r["to"])
+        if f != t:
+            out_edges[f].append(r)
+            in_edges[t].append(r)
         if r["type"] == "branch" and not r["condition"]:
             rep.add("logic", "warning", f"分支 {r['id']} 缺少条件")
     by_id = {a["id"]: a for a in acts}

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections import OrderedDict
 
-from .model import KINDS, RELATION_TYPES, STATUSES, node_name
+from .model import (KINDS, RELATION_TYPES, STATUSES, UNDERSTANDING_FIELDS, UNDERSTANDING_LISTS, children_of,
+                    node_name, parent_map)
 from .validate import CRITERIA, Report
 
 
@@ -51,7 +52,8 @@ def questions_md(d: dict) -> str:
         L += [f"## {q['id']} {q['topic']}", "", q["question"], "",
               f"- 性质与出处：{f.tag(q)}", f"- 当前处理：{q['current'] or '—'}", ""]
     if d["questions"]:
-        L += ["答复方式：运行 `bizflow revise <输出目录>`，按问题编号逐条答复，例如 `Q01: ……`。"]
+        L += ["答复方式：运行 `bizflow revise <输出目录>`，按问题编号逐条答复，例如 `Q01: ……`；"
+              "也可以运行 `bizflow chat <资料目录> -o <输出目录>` 在会话中讨论。"]
     return "\n".join(L) + "\n"
 
 
@@ -115,6 +117,21 @@ def process_md(d: dict, rep: Report | None = None) -> str:
     w("")
     w("阶段：" + " → ".join(s["name"]["text"] for s in d["stages"]))
     w("")
+    u = d.get("understanding")
+    if u:
+        w("### 业务理解")
+        w("")
+        if u["summary"]:
+            w(u["summary"])
+            w("")
+        for k, label in UNDERSTANDING_FIELDS.items():
+            if u[k]["text"]:
+                w(f"- {label}：{f.c(u[k])}")
+        for k, label in UNDERSTANDING_LISTS.items():
+            if u[k]:
+                w(f"- {label}：")
+                L.extend(f"  - {f.c(c)}" for c in u[k])
+        w("")
 
     w("## 2. 角色与职责")
     w("")
@@ -127,12 +144,27 @@ def process_md(d: dict, rep: Report | None = None) -> str:
     w("## 3. 阶段与活动")
     w("")
 
+    kids, parents = children_of(d), parent_map(d)
+
     def table(acts):
         w("| 编号 | 活动 | 类型 | 角色 | 内容 | 输入 | 输出 | 交付件 |")
         w("|---|---|---|---|---|---|---|---|")
+        index = {a["id"]: a for a in acts}
+        ordered = []
         for a in acts:
+            if parents.get(a["id"]) in index:
+                continue
+            ordered.append(a)
+            ordered += [index[c] for c in kids.get(a["id"], []) if c in index]
+        for a in ordered:
+            kind = KINDS[a["kind"]]
+            if a["id"] in parents:
+                kind = f"子活动（属于 {parents[a['id']]}）"
+            elif a["id"] in kids:
+                mode = "并行" if a.get("sub_mode") == "parallel" else "依次"
+                kind = f"父活动（{len(kids[a['id']])} 个子活动，{mode}）"
             w("| " + " | ".join(_cell(x) for x in (
-                a["id"], f.c(a["name"]), KINDS[a["kind"]], roles.get(a["role"], "—"), f.c(a["description"]),
+                a["id"], f.c(a["name"]), kind, roles.get(a["role"], "—"), f.c(a["description"]),
                 f.cs(a["inputs"], "<br>"), f.cs(a["outputs"], "<br>"), f.cs(a["deliverables"], "<br>"))) + " |")
         w("")
 
@@ -236,6 +268,21 @@ def process_md(d: dict, rep: Report | None = None) -> str:
     else:
         w("当前没有待确认问题。")
     w("")
+    cov = d.get("coverage")
+    if cov:
+        w("## 10. 资料覆盖检查")
+        w("")
+        w(f"对照原文检查了 {cov['checked']} 项业务事项。")
+        w("")
+        for it in cov["omissions"]:
+            state = "已补充" if it["resolved"] else "可能遗漏"
+            hint = f"。建议：{it['suggestion']}" if it["suggestion"] else ""
+            w(f"- {it['id']}（{state}）{f.c(it['content'])}{hint}")
+        if not cov["omissions"]:
+            w("- 未发现遗漏的业务事项")
+        if cov["uncited"]:
+            w(f"- 未被任何结论引用的资料位置：{f.src(cov['uncited'])}")
+        w("")
     if m.get("warnings"):
         w("## 资料读取提醒")
         w("")

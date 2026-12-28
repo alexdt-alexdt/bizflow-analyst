@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 from xml.etree import ElementTree as ET
 
-from .layout import Layout, Shape
+from .layout import FRAME_H, Layout, Shape
 
 FONT = "fontFamily=Microsoft YaHei;"
 KIND_STYLE = {
@@ -16,11 +16,14 @@ KIND_STYLE = {
     "document": "shape=document;boundedLbl=1;size=0.15;spacingBottom=3;",
     "connector": "shape=offPageConnector;size=0.3;",
     "text": "text;",
+    "frame": f"swimlane;startSize={FRAME_H};collapsible=0;swimlaneFillColor=none;rounded=1;arcSize=4;",
 }
 
 
 def _label(s: Shape) -> str:
     body = html.escape(s.text)
+    if s.kind == "frame":
+        return f"<b>{html.escape(s.header)}</b> {body}"
     if s.header:
         sep = "<br>" if s.kind == "diamond" else "<div style='border-top:1px solid #000;margin:1px 0 2px 0'></div>"
         return f"<b>{html.escape(s.header)}</b>{sep}{body}"
@@ -29,8 +32,10 @@ def _label(s: Shape) -> str:
 
 def _style(s: Shape) -> str:
     st = KIND_STYLE[s.kind] + FONT + "html=1;whiteSpace=wrap;"
-    st += f"fillColor={s.fill or 'none'};strokeColor={s.stroke or 'none'};strokeWidth={s.width};"
-    st += f"fontSize={s.size};fontColor={s.color};align={s.align};spacing=3;"
+    fill = s.stroke if s.kind == "frame" else s.fill
+    color = "#FFFFFF" if s.kind == "frame" else s.color
+    st += f"fillColor={fill or 'none'};strokeColor={s.stroke or 'none'};strokeWidth={s.width};"
+    st += f"fontSize={s.size};fontColor={color};align={s.align};spacing=3;"
     if s.align == "left":
         st += "spacingLeft=10;"
     if s.bold:

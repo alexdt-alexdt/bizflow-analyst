@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
 from . import __version__
-from .analyze import analyze, now, revise
-from .ingest import load_corpus
+from .analyze import _fmt, analyze, now, revise
+from .chat import SESSION, open_session, run_chat
+from .ingest import Segment, load_corpus
 from .llm import LLMClient, LLMConfig, LLMError
 from .model import MAX_QUESTIONS, normalize
+from .pipeline import run as run_pipeline, select_segments
 from .output import FILES, check_consistency, list_versions, load_definition, write_outputs
 from .validate import Report, replay, validate
 
@@ -53,14 +56,40 @@ def cmd_analyze(args) -> int:
     _log(f"读取了 {len(corpus.documents)} 个文件")
     for w in corpus.warnings:
         _log(w)
-    d = analyze(client, corpus, log=_log, max_images=args.max_images, max_questions=args.max_questions,
-                hint=args.hint or "")
+    run = analyze if args.quick else run_pipeline
+    d = run(client, corpus, log=_log, max_images=args.max_images, max_questions=args.max_questions,
+            hint=args.hint or "")
     if args.force and (out / "versions").exists():
         prev = list_versions(out)
         d["meta"]["version"] = max((int(m.get("version", 0)) for m in prev), default=0) + 1
     rep = write_outputs(d, out)
     _summary(d, out, rep)
     return 0
+
+
+def cmd_chat(args) -> int:
+    src = Path(args.input)
+    out = Path(args.output) if args.output else Path("bizflow-output") / src.resolve().name
+    if not src.is_dir() and not (out / SESSION).exists():
+        raise FileNotFoundError(f"资料目录不存在：{src}")
+    client = _client()
+    s = open_session(client, src, out, log=_log, author=args.author, max_images=args.max_images,
+                     max_questions=args.max_questions, hint=args.hint or "", restart=args.restart)
+    return run_chat(s)
+
+
+def _revise_material(out: Path, d: dict, reply: str) -> str:
+    if (out / SESSION).exists():
+        segs = [Segment(**x) for x in json.loads((out / SESSION).read_text(encoding="utf-8"))["draft"]["segments"]]
+        return _fmt(select_segments(segs, [], reply))
+    src = d["meta"].get("source_dir")
+    if not src or not Path(src).is_dir():
+        return ""
+    try:
+        corpus = load_corpus(Path(src), exclude=out)
+    except (FileNotFoundError, ValueError):
+        return ""
+    return _fmt(select_segments(corpus.segments, [], reply))
 
 
 def _read_reply(args, d: dict) -> str:
@@ -93,7 +122,8 @@ def cmd_revise(args) -> int:
         reply = _read_reply(args, d)
         if not reply.strip():
             return 0
-        d = revise(client, d, reply, log=_log, author=args.author, max_questions=args.max_questions)
+        d = revise(client, d, reply, log=_log, author=args.author, max_questions=args.max_questions,
+                   material=_revise_material(out, d, reply))
         rep = write_outputs(d, out)
         _summary(d, out, rep)
         if not interactive:
@@ -155,6 +185,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="command", required=True)
 
+    c = sub.add_parser("chat", help="以终端会话分步分析并修正业务流")
+    c.add_argument("input", help="资料目录")
+    c.add_argument("-o", "--output", help="输出目录，默认 bizflow-output/<资料目录名>")
+    c.add_argument("--hint", help="给模型的补充说明，例如关注的业务范围")
+    c.add_argument("--author", default="用户", help="确认人")
+    c.add_argument("--max-images", type=int, default=12, help="最多识别的图片数量")
+    c.add_argument("--max-questions", type=int, default=MAX_QUESTIONS, help="待确认问题上限")
+    c.add_argument("--restart", action="store_true", help="放弃已有会话，从头开始")
+    c.set_defaults(func=cmd_chat)
+
     a = sub.add_parser("analyze", help="分析资料目录并生成业务流")
     a.add_argument("input", help="资料目录")
     a.add_argument("-o", "--output", help="输出目录，默认 bizflow-output/<资料目录名>")
@@ -162,6 +202,7 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--max-images", type=int, default=12, help="最多识别的图片数量")
     a.add_argument("--max-questions", type=int, default=MAX_QUESTIONS, help="待确认问题上限")
     a.add_argument("--force", action="store_true", help="输出目录已有结果时仍重新分析")
+    a.add_argument("--quick", action="store_true", help="一次调用直接生成，跳过分步分析")
     a.set_defaults(func=cmd_analyze)
 
     r = sub.add_parser("revise", help="根据答复修订流程，生成新版本")

@@ -54,11 +54,11 @@ def _chunks(segments: list[Segment], size: int) -> list[list[Segment]]:
     return chunks
 
 
-def gather_material(client: LLMClient, segments: list[Segment], log: Log) -> str:
+def gather_material(client: LLMClient, segments: list[Segment], log: Log, limit: int = CHUNK_CHARS) -> str:
     text = _fmt(segments)
-    if len(text) <= CHUNK_CHARS:
+    if len(text) <= limit:
         return text
-    chunks = _chunks(segments, CHUNK_CHARS // 2)
+    chunks = _chunks(segments, limit // 2)
     evidence = []
     for i, ch in enumerate(chunks, 1):
         log(f"资料较长，分段提取证据 {i}/{len(chunks)}")
@@ -103,6 +103,22 @@ def finalize(raw: dict, *, sources: list[dict], confirmations: list[dict], meta:
     return d
 
 
+def keep_extras(old: dict, raw: dict) -> dict:
+    """模型重写流程定义时，保留业务理解、覆盖检查和父子关系。"""
+    raw = dict(raw)
+    for k in ("understanding", "coverage"):
+        if old.get(k) and not raw.get(k):
+            raw[k] = copy.deepcopy(old[k])
+    parents = {a["id"]: a.get("parent") for a in old["activities"] if a.get("parent")}
+    acts = raw.get("activities")
+    if parents and isinstance(acts, list):
+        ids = {str(a.get("id")) for a in acts if isinstance(a, dict)}
+        raw["activities"] = [dict(a, parent=parents[str(a.get("id"))])
+                             if isinstance(a, dict) and "parent" not in a and parents.get(str(a.get("id"))) in ids
+                             else a for a in acts]
+    return raw
+
+
 def _repair(client: LLMClient, d: dict, log: Log, max_questions: int, rounds: int = 2) -> dict:
     for i in range(rounds):
         rep = validate(d)
@@ -117,6 +133,7 @@ def _repair(client: LLMClient, d: dict, log: Log, max_questions: int, rounds: in
         except LLMError as exc:
             log(f"自动修正失败：{exc}")
             return d
+        raw = keep_extras(d, raw)
         fixed = finalize(raw, sources=d["sources"], confirmations=d["confirmations"], meta=d["meta"],
                          max_questions=max_questions)
         if len(validate(fixed).errors) > len(rep.errors):
@@ -174,7 +191,7 @@ def parse_reply(reply: str, questions: list[dict]) -> list[tuple[str | None, str
 
 
 def revise(client: LLMClient, current: dict, reply: str, *, log: Log = print, author: str = "用户",
-           max_questions: int = MAX_QUESTIONS) -> dict:
+           max_questions: int = MAX_QUESTIONS, material: str = "") -> dict:
     if not reply.strip():
         raise ValueError("答复内容为空")
     qmap = {q["id"]: q for q in current["questions"]}
@@ -191,9 +208,12 @@ def revise(client: LLMClient, current: dict, reply: str, *, log: Log = print, au
     body = {k: v for k, v in current.items() if k not in ("meta", "sources")}
     user = ("当前流程定义：\n" + json.dumps(body, ensure_ascii=False) +
             "\n\n本次新增的人工确认：\n" + json.dumps(new, ensure_ascii=False, indent=1))
+    if material:
+        user += "\n\n原始资料：\n" + material
     raw = client.chat_json([{"role": "system", "content": prompts.REVISE_SYSTEM}, {"role": "user", "content": user}])
     meta = dict(current["meta"], version=version, created_at=now(),
                 change="根据人工确认 " + "、".join(c["id"] for c in new) + " 修订", model=client.config.model)
+    raw = keep_extras(current, raw)
     d = finalize(raw, sources=current["sources"], confirmations=confirmations, meta=meta, max_questions=max_questions)
     d = _repair(client, d, log, max_questions)
     used = {s.get("confirmation") for _, c in iter_claims(d) for s in c["sources"]}

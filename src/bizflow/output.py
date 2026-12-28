@@ -12,6 +12,7 @@ from .doc import process_md, questions_md, report_md
 from .drawio import to_drawio
 from .image import font_path, to_png
 from .layout import build_layout
+from .model import children_of, parent_map
 from .validate import Report, validate
 
 FILES = {
@@ -38,6 +39,8 @@ def check_consistency(d: dict, drawio_xml: str, doc: str, rep: Report) -> None:
         g = el.find("mxGeometry")
         return tuple(float(g.get(k)) for k in ("x", "y", "width", "height"))
 
+    kids = children_of(d)
+    parents = parent_map(d)
     for a in d["activities"]:
         o = objs.get(f"n_{a['id']}")
         if o is None:
@@ -46,7 +49,13 @@ def check_consistency(d: dict, drawio_xml: str, doc: str, rep: Report) -> None:
         if html.escape(a["name"]["text"]) not in o.get("label", ""):
             err(f"流程图中活动 {a['id']} 的名称与定义不一致")
         lane = f"lane_{a['role']}"
-        if a["role"] and lane in cells:
+        pid = parents.get(a["id"])
+        if pid and f"n_{pid}" in objs:
+            x, y, w, h = geom(f"n_{a['id']}")
+            px, py, pw, ph = geom(f"n_{pid}")
+            if not (px <= x and py <= y and x + w <= px + pw and y + h <= py + ph):
+                err(f"流程图中子活动 {a['id']} 不在父活动 {pid} 的框内")
+        if a["role"] and lane in cells and a["id"] not in kids:
             _, y, _, h = geom(f"n_{a['id']}")
             _, ly, _, lh = geom(lane)
             if not (ly <= y and y + h <= ly + lh):
@@ -71,7 +80,7 @@ def check_consistency(d: dict, drawio_xml: str, doc: str, rep: Report) -> None:
         if s != f"n_{r['from']}":
             err(f"流程图中关系 {r['id']} 的起点与定义不一致")
         target_ref = objs[t].get("ref") if t in objs else None
-        member_group = next((g["id"] for g in d["groups"] if r["to"] in g["members"]), None)
+        member_group = next((g["id"] for g in d["groups"] if r["to"] in g["members"]), parents.get(r["to"]))
         if target_ref not in (r["to"], member_group):
             err(f"流程图中关系 {r['id']} 的终点与定义不一致")
         if f"| {r['id']} |" not in doc:
